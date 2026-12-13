@@ -1,0 +1,6 @@
+{
+  "name": "ScamLens",
+  "description": "AI Threat Intelligence & Scam Detection Android app with Gemini contextual analysis, heuristic fallback, QR/UPI/number checks, and bilingual Hinglish/Hindi guidance.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

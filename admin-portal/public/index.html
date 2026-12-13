@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ScamLens — Private Admin Portal</title>
+  <style>
+    :root {
+      --bg: #070D14;
+      --surface: #0F1924;
+      --surface-elevated: #152333;
+      --border: #203247;
+      --text: #E9F1FA;
+      --muted: #8CA2B8;
+      --emerald: #10B981;
+      --emerald-soft: rgba(16, 185, 129, 0.14);
+      --amber: #F59E0B;
+      --red: #EF4444;
+      --red-soft: rgba(239, 68, 68, 0.14);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at top right, #0d2236 0%, var(--bg) 55%);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    .container {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 24px 18px 48px;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 24px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .logo {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      background: var(--emerald-soft);
+      border: 1px solid var(--emerald);
+      display: grid;
+      place-items: center;
+      color: var(--emerald);
+      font-weight: 800;
+      font-size: 18px;
+    }
+    .brand h1 { margin: 0; font-size: 20px; letter-spacing: 0.4px; }
+    .brand p { margin: 2px 0 0; font-size: 11px; letter-spacing: 1.8px; color: var(--emerald); font-weight: 700; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: var(--emerald-soft);
+      border: 1px solid rgba(16, 185, 129, 0.4);
+      color: var(--emerald);
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 20px;
+      margin-bottom: 20px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.3);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 1.35fr 1fr;
+      gap: 20px;
+    }
+    @media (max-width: 880px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+    h2 { margin: 0 0 6px; font-size: 17px; }
+    .subtitle { margin: 0 0 16px; font-size: 13px; color: var(--muted); line-height: 1.5; }
+    label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+    input, textarea {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 14px;
+      margin-bottom: 14px;
+      outline: none;
+    }
+    input:focus, textarea:focus { border-color: var(--emerald); }
+    .row { display: flex; gap: 12px; align-items: center; }
+    .row > * { flex: 1; }
+    button {
+      cursor: pointer;
+      border: none;
+      border-radius: 10px;
+      padding: 10px 16px;
+      font-size: 13px;
+      font-weight: 700;
+      transition: opacity 0.15s ease;
+    }
+    button:hover { opacity: 0.92; }
+    .btn-primary { background: var(--emerald); color: #04130D; }
+    .btn-secondary { background: var(--surface-elevated); color: var(--text); border: 1px solid var(--border); }
+    .btn-danger { background: var(--red-soft); color: var(--red); border: 1px solid rgba(239, 68, 68, 0.35); padding: 6px 10px; font-size: 12px; }
+    .toolbar {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      align-items: center;
+      margin-bottom: 14px;
+    }
+    .toolbar input { margin-bottom: 0; flex: 1; min-width: 180px; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    th, td {
+      text-align: left;
+      padding: 10px 8px;
+      border-bottom: 1px solid var(--border);
+      word-break: break-word;
+    }
+    th { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.8px; }
+    .status-msg {
+      padding: 10px 12px;
+      border-radius: 10px;
+      font-size: 13px;
+      margin-bottom: 14px;
+      display: none;
+    }
+    .status-ok { background: var(--emerald-soft); color: var(--emerald); border: 1px solid rgba(16, 185, 129, 0.35); }
+    .status-err { background: var(--red-soft); color: var(--red); border: 1px solid rgba(239, 68, 68, 0.35); }
+    .hidden { display: none !important; }
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 16px;
+      font-size: 13px;
+    }
+    .checkbox-row input { width: auto; margin: 0; }
+    .stats-bar {
+      display: flex;
+      gap: 14px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+    .stat-chip {
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 12px;
+      font-size: 12px;
+    }
+    .stat-chip strong { color: var(--emerald); font-size: 15px; margin-right: 4px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <div class="logo">SL</div>
+        <div>
+          <h1>ScamLens Private Admin</h1>
+          <p>EMAIL &amp; MOBILE SYNC • APP UPDATE CONTROL</p>
+        </div>
+      </div>
+      <div class="row" style="flex: 0 0 auto; gap: 10px;">
+        <span class="pill" id="connection-pill">● PRIVACY MODE: EMAIL &amp; MOBILE ONLY</span>
+        <button id="logout-btn" class="btn-secondary hidden">Sign Out</button>
+      </div>
+    </header>
+
+    <section id="auth-section" class="card" style="max-width: 460px; margin: 40px auto;">
+      <h2 id="auth-title">Admin Sign In</h2>
+      <p id="auth-subtitle" class="subtitle">Loading server authentication state...</p>
+      <div id="auth-status-msg" class="status-msg"></div>
+      <form id="auth-form">
+        <label for="passcode-input">Admin Passcode (min 8 chars)</label>
+        <input id="passcode-input" type="password" autocomplete="current-password" required minlength="8" placeholder="Enter admin passcode..." />
+        <button id="auth-submit-btn" type="submit" class="btn-primary" style="width: 100%;">Unlock Admin Dashboard</button>
+      </form>
+    </section>
+
+    <main id="dashboard-section" class="hidden">
+      <div class="grid">
+        <section class="card">
+          <h2>Synced App Users (Email + Mobile Only)</h2>
+          <p class="subtitle">
+            Only Email ID and Mobile Number submitted on login are stored here. User scan folders remain isolated on device.
+          </p>
+          <div class="stats-bar">
+            <div class="stat-chip"><strong id="total-users-count">0</strong> Total Synced Users</div>
+            <div class="stat-chip">Last refreshed: <span id="last-refresh-label">—</span></div>
+          </div>
+          <div class="toolbar">
+            <input id="search-input" type="search" placeholder="Search by email or mobile..." />
+            <button id="refresh-users-btn" class="btn-secondary" type="button">Refresh</button>
+            <button id="export-csv-btn" class="btn-primary" type="button">Export CSV</button>
+          </div>
+          <div id="users-status-msg" class="status-msg"></div>
+          <div style="overflow-x: auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Email ID</th>
+                  <th>Mobile Number</th>
+                  <th>Last Login</th>
+                  <th>Logins</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="users-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>App Update Control (app_config)</h2>
+          <p class="subtitle">
+            Publish a higher Version Code than the installed APK (currently 1) to show the Update prompt inside ScamLens.
+          </p>
+          <div id="config-status-msg" class="status-msg"></div>
+          <form id="config-form">
+            <div class="row">
+              <div>
+                <label for="version-code-input">Latest Version Code</label>
+                <input id="version-code-input" type="number" min="1" max="999999" required />
+              </div>
+              <div>
+                <label for="version-name-input">Version Name</label>
+                <input id="version-name-input" type="text" maxlength="32" required placeholder="1.1.0" />
+              </div>
+            </div>
+            <label for="update-title-input">Update Banner Title</label>
+            <input id="update-title-input" type="text" maxlength="80" required />
+            <label for="update-notes-input">Release Notes</label>
+            <textarea id="update-notes-input" rows="3" maxlength="400"></textarea>
+            <label for="update-url-input">Update Download / Store URL (https:// or http://)</label>
+            <input id="update-url-input" type="url" required placeholder="https://example.com/scamlens-release" />
+            <div class="checkbox-row">
+              <input id="force-update-input" type="checkbox" />
+              <label for="force-update-input" style="margin: 0; color: var(--text);">Mark as Mandatory / Priority Update</label>
+            </div>
+            <button type="submit" class="btn-primary" style="width: 100%;">Publish App Update Config</button>
+          </form>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      let bearerToken = null;
+      let authMode = 'unclaimed';
+      let cachedUsers = [];
+
+      const authSection = document.getElementById('auth-section');
+      const dashboardSection = document.getElementById('dashboard-section');
+      const logoutBtn = document.getElementById('logout-btn');
+      const authTitle = document.getElementById('auth-title');
+      const authSubtitle = document.getElementById('auth-subtitle');
+      const authSubmitBtn = document.getElementById('auth-submit-btn');
+      const authForm = document.getElementById('auth-form');
+      const passcodeInput = document.getElementById('passcode-input');
+      const authStatusMsg = document.getElementById('auth-status-msg');
+      const usersStatusMsg = document.getElementById('users-status-msg');
+      const configStatusMsg = document.getElementById('config-status-msg');
+      const usersTbody = document.getElementById('users-tbody');
+      const totalUsersCount = document.getElementById('total-users-count');
+      const lastRefreshLabel = document.getElementById('last-refresh-label');
+      const searchInput = document.getElementById('search-input');
+
+      function showMessage(el, text, isError) {
+        el.textContent = text;
+        el.className = 'status-msg ' + (isError ? 'status-err' : 'status-ok');
+        el.style.display = 'block';
+      }
+
+      function hideMessage(el) {
+        el.style.display = 'none';
+      }
+
+      async function apiFetch(url, options = {}) {
+        const headers = Object.assign({ 'Content-Type': 'application/json' }, options.headers || {});
+        if (bearerToken) {
+          headers['Authorization'] = 'Bearer ' + bearerToken;
+        }
+        const res = await fetch(url, Object.assign({}, options, { headers }));
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.error || ('Request failed (' + res.status + ')'));
+        }
+        return data;
+      }
+
+      async function loadAuthStatus() {
+        try {
+          const data = await apiFetch('/api/admin/auth-status');
+          authMode = data.mode;
+          if (!data.configured) {
+            authTitle.textContent = 'Set Admin Passcode (First Run)';
+            authSubtitle.textContent = 'Create a private passcode (8+ chars) to protect your ScamLens Admin Dashboard.';
+            authSubmitBtn.textContent = 'Create Passcode & Open Dashboard';
+          } else {
+            authTitle.textContent = 'Admin Sign In';
+            authSubtitle.textContent = 'Enter your private Admin Passcode to view synced contacts and manage app updates.';
+            authSubmitBtn.textContent = 'Unlock Admin Dashboard';
+          }
+        } catch (err) {
+          showMessage(authStatusMsg, err.message, true);
+        }
+      }
+
+      function renderUsers() {
+        const q = searchInput.value.trim().toLowerCase();
+        const filtered = cachedUsers.filter((u) => {
+          if (!q) return true;
+          return String(u.email).toLowerCase().includes(q) || String(u.mobile).toLowerCase().includes(q);
+        });
+        totalUsersCount.textContent = String(cachedUsers.length);
+        usersTbody.replaceChildren();
+
+        if (filtered.length === 0) {
+          const tr = document.createElement('tr');
+          const td = document.createElement('td');
+          td.colSpan = 5;
+          td.style.color = 'var(--muted)';
+          td.textContent = cachedUsers.length === 0 ? 'No users have synced yet.' : 'No matching users found.';
+          tr.appendChild(td);
+          usersTbody.appendChild(tr);
+          return;
+        }
+
+        for (const user of filtered) {
+          const tr = document.createElement('tr');
+
+          const tdEmail = document.createElement('td');
+          tdEmail.textContent = user.email;
+          tr.appendChild(tdEmail);
+
+          const tdMobile = document.createElement('td');
+          tdMobile.textContent = user.mobile;
+          tr.appendChild(tdMobile);
+
+          const tdDate = document.createElement('td');
+          tdDate.textContent = user.lastLoginAt ? new Date(user.lastLoginAt).toLocaleString() : '—';
+          tr.appendChild(tdDate);
+
+          const tdCount = document.createElement('td');
+          tdCount.textContent = String(user.loginCount || 1);
+          tr.appendChild(tdCount);
+
+          const tdAction = document.createElement('td');
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'btn-danger';
+          delBtn.textContent = 'Delete';
+          delBtn.addEventListener('click', () => deleteUser(user.id));
+          tdAction.appendChild(delBtn);
+          tr.appendChild(tdAction);
+
+          usersTbody.appendChild(tr);
+        }
+      }
+
+      async function loadUsers() {
+        hideMessage(usersStatusMsg);
+        try {
+          const data = await apiFetch('/api/admin/users');
+          cachedUsers = Array.isArray(data.users) ? data.users : [];
+          lastRefreshLabel.textContent = new Date().toLocaleTimeString();
+          renderUsers();
+        } catch (err) {
+          showMessage(usersStatusMsg, err.message, true);
+        }
+      }
+
+      async function deleteUser(id) {
+        try {
+          await apiFetch('/api/admin/users/' + encodeURIComponent(id), { method: 'DELETE' });
+          await loadUsers();
+        } catch (err) {
+          showMessage(usersStatusMsg, err.message, true);
+        }
+      }
+
+      async function loadAppConfig() {
+        try {
+          const cfg = await apiFetch('/api/app-config');
+          document.getElementById('version-code-input').value = cfg.latestVersionCode || 1;
+          document.getElementById('version-name-input').value = cfg.latestVersionName || '1.0';
+          document.getElementById('update-title-input').value = cfg.updateTitle || '';
+          document.getElementById('update-notes-input').value = cfg.updateNotes || '';
+          document.getElementById('update-url-input').value = cfg.updateUrl || '';
+          document.getElementById('force-update-input').checked = Boolean(cfg.forceUpdate);
+        } catch (err) {
+          showMessage(configStatusMsg, err.message, true);
+        }
+      }
+
+      function enterDashboard() {
+        authSection.classList.add('hidden');
+        dashboardSection.classList.remove('hidden');
+        logoutBtn.classList.remove('hidden');
+        loadUsers();
+        loadAppConfig();
+      }
+
+      authForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        hideMessage(authStatusMsg);
+        const passcode = passcodeInput.value.trim();
+        const endpoint = authMode === 'unclaimed' ? '/api/admin/claim' : '/api/admin/login';
+        try {
+          const res = await apiFetch(endpoint, {
+            method: 'POST',
+            body: JSON.stringify({ passcode })
+          });
+          bearerToken = res.token;
+          passcodeInput.value = '';
+          enterDashboard();
+        } catch (err) {
+          showMessage(authStatusMsg, err.message, true);
+        }
+      });
+
+      logoutBtn.addEventListener('click', async () => {
+        try {
+          await apiFetch('/api/admin/logout', { method: 'POST' });
+        } catch (_) {}
+        bearerToken = null;
+        cachedUsers = [];
+        dashboardSection.classList.add('hidden');
+        logoutBtn.classList.add('hidden');
+        authSection.classList.remove('hidden');
+        loadAuthStatus();
+      });
+
+      document.getElementById('refresh-users-btn').addEventListener('click', loadUsers);
+      searchInput.addEventListener('input', renderUsers);
+
+      document.getElementById('export-csv-btn').addEventListener('click', () => {
+        const header = ['Email', 'Mobile', 'FirstSeenAt', 'LastLoginAt', 'LoginCount'];
+        const rows = cachedUsers.map((u) => [u.email, u.mobile, u.firstSeenAt, u.lastLoginAt, u.loginCount]);
+        const csv = [header, ...rows]
+          .map((row) => row.map((cell) => '"' + String(cell ?? '').replace(/"/g, '""') + '"').join(','))
+          .join('\n');
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'scamlens-users.csv';
+        a.click();
+        URL.revokeObjectURL(url);
+      });
+
+      document.getElementById('config-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        hideMessage(configStatusMsg);
+        const payload = {
+          latestVersionCode: Number(document.getElementById('version-code-input').value),
+          latestVersionName: document.getElementById('version-name-input').value.trim(),
+          updateTitle: document.getElementById('update-title-input').value.trim(),
+          updateNotes: document.getElementById('update-notes-input').value.trim(),
+          updateUrl: document.getElementById('update-url-input').value.trim(),
+          forceUpdate: document.getElementById('force-update-input').checked
+        };
+        try {
+          await apiFetch('/api/admin/app-config', {
+            method: 'PUT',
+            body: JSON.stringify(payload)
+          });
+          showMessage(configStatusMsg, 'App Update config saved! Users with older versions will now see the Update prompt.', false);
+        } catch (err) {
+          showMessage(configStatusMsg, err.message, true);
+        }
+      });
+
+      loadAuthStatus();
+    })();
+  </script>
+</body>
+</html>

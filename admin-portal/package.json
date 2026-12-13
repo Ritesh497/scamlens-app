@@ -1,0 +1,13 @@
+{
+  "name": "scamlens-admin-portal",
+  "version": "1.0.0",
+  "description": "Private Admin Website & Backend for ScamLens (Email + Mobile sync and App Update control)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/server.test.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

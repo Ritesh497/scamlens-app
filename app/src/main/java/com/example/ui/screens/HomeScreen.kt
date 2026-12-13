@@ -1,0 +1,668 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.model.AppUpdateConfig
+import com.example.model.DailySafetyPoint
+import com.example.model.LiveAlert
+import com.example.model.QuickCheckTab
+import com.example.model.ScanResult
+import com.example.model.VerdictLevel
+import com.example.ui.components.AppUpdateBanner
+import com.example.ui.components.GlassCard
+import com.example.ui.components.ProtectionScoreRing
+import com.example.ui.components.QuickNumberUpiCard
+import com.example.ui.theme.LocalScamLensColors
+import com.example.viewmodel.ScamLensUiState
+
+@Composable
+fun HomeScreen(
+    state: ScamLensUiState,
+    onOpenAssistant: () -> Unit,
+    onGoToScan: () -> Unit,
+    onOpenQrScanner: () -> Unit,
+    onSelectQuickTab: (QuickCheckTab) -> Unit,
+    onQuickInputChange: (String) -> Unit,
+    onQuickSubmit: () -> Unit,
+    onQuickSample: (Boolean) -> Unit,
+    onInspectAlert: (LiveAlert) -> Unit,
+    onCycleAlert: () -> Unit,
+    onMessageGuardInputChange: (String) -> Unit,
+    onRunMessageGuard: (String?) -> Unit,
+    onCopyText: (String) -> Unit,
+    onShareText: (String) -> Unit,
+    onUpdateNow: (AppUpdateConfig) -> Unit,
+    onDismissUpdate: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ext = LocalScamLensColors.current
+    val clipboard = LocalClipboardManager.current
+    val highRiskCount = remember(state.scanHistory) {
+        state.scanHistory.count { it.verdict == VerdictLevel.HIGH_RISK }
+    }
+
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 620.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            state.availableUpdate?.let { update ->
+                item {
+                    AppUpdateBanner(
+                        update = update,
+                        onUpdateNowClick = { onUpdateNow(update) },
+                        onDismissClick = onDismissUpdate
+                    )
+                }
+            }
+
+            // 1. Hero Section: Protection Score Ring + Assistant Card
+            item {
+                GlassCard(
+                    accentBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        ProtectionScoreRing(score = state.protectionScore)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = ext.safeContainer
+                            ) {
+                                Text(
+                                    text = "PROTECTION ACTIVE",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ext.safe,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "आपकी डिजिटल सुरक्षा मजबूत है",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "${state.scanHistory.size} स्कैन सुरक्षित • $highRiskCount घोटाले रोके गए",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = ext.subtleText
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    // Interactive Assistant Card
+                    Surface(
+                        onClick = onOpenAssistant,
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("home_assistant_card")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.img_ai_guardian_1797076303778),
+                                contentDescription = "ScamLens AI Guardian",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Talk to your assistant",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "नमस्ते ${state.userPrefs.userName} — कुछ भी जांच करवाइए",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                contentDescription = "Open Assistant",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Quick Action Pills
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = onGoToScan,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("home_quick_scan_btn"),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Security,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("स्कैन खोलें")
+                    }
+                    OutlinedButton(
+                        onClick = onOpenQrScanner,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("home_quick_qr_btn"),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.QrCodeScanner,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("QR स्कैन", color = MaterialTheme.colorScheme.secondary)
+                    }
+                }
+            }
+
+            // 2. Live Scam Alert Feed (लाइव स्कैम अलर्ट)
+            item {
+                val alert = state.liveAlerts.getOrNull(state.activeAlertIndex) ?: state.liveAlerts.first()
+                GlassCard(accentBorderColor = ext.danger.copy(alpha = 0.45f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Campaign,
+                                contentDescription = null,
+                                tint = ext.danger
+                            )
+                            Text(
+                                text = "लाइव स्कैम अलर्ट",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = ext.dangerContainer
+                            ) {
+                                Text(
+                                    text = alert.tag,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ext.danger,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = onCycleAlert,
+                                modifier = Modifier.testTag("cycle_live_alert")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "Next alert",
+                                    tint = ext.subtleText
+                                )
+                            }
+                        }
+                    }
+
+                    AnimatedContent(targetState = alert, label = "liveAlert") { itemAlert ->
+                        Column {
+                            Text(
+                                text = itemAlert.title,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = itemAlert.detail,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = ext.subtleText
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    state.liveAlerts.forEachIndexed { idx, _ ->
+                                        Box(
+                                            modifier = Modifier
+                                                .size(if (idx == state.activeAlertIndex) 16.dp else 6.dp, 6.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (idx == state.activeAlertIndex) ext.danger
+                                                    else ext.subtleText.copy(alpha = 0.35f)
+                                                )
+                                        )
+                                    }
+                                }
+                                Button(
+                                    onClick = { onInspectAlert(itemAlert) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = ext.danger,
+                                        contentColor = MaterialTheme.colorScheme.onError
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .height(42.dp)
+                                        .testTag("inspect_alert_button")
+                                ) {
+                                    Text("इसकी जांच करें")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Weekly Safety Graph (आपकी सप्ताहिक सुरक्षा)
+            item {
+                WeeklySafetyGraphCard(points = state.weeklySafety)
+            }
+
+            // 4. Quick Number / UPI Checker (नंबर / UPI जांच)
+            item {
+                QuickNumberUpiCard(
+                    selectedTab = state.quickCheckTab,
+                    input = state.quickCheckInput,
+                    isLoading = state.isQuickChecking,
+                    onSelectTab = onSelectQuickTab,
+                    onInputChange = onQuickInputChange,
+                    onCheckClick = onQuickSubmit,
+                    onQuickSample = onQuickSample
+                )
+            }
+
+            // 5. Message Guard (AUTO-CHECK)
+            item {
+                MessageGuardCard(
+                    input = state.messageGuardInput,
+                    isLoading = state.isMessageGuardLoading,
+                    result = state.messageGuardResult,
+                    onInputChange = onMessageGuardInputChange,
+                    onPasteAndCheck = {
+                        val clip = clipboard.getText()?.text.orEmpty()
+                        onRunMessageGuard(clip.ifBlank { null })
+                    },
+                    onCheckNow = { onRunMessageGuard(null) },
+                    onCopyReply = { reply ->
+                        clipboard.setText(AnnotatedString(reply))
+                        onCopyText(reply)
+                    },
+                    onShareReply = onShareText
+                )
+            }
+
+            item { Spacer(modifier = Modifier.height(16.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun WeeklySafetyGraphCard(points: List<DailySafetyPoint>) {
+    val ext = LocalScamLensColors.current
+    val maxVal = remember(points) { (points.maxOfOrNull { it.scanCount } ?: 5).coerceAtLeast(4) }
+    val totalScans = remember(points) { points.sumOf { it.scanCount } }
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val primaryBrush = remember(primaryColor) {
+        Brush.verticalGradient(listOf(primaryColor, primaryColor.copy(alpha = 0.45f)))
+    }
+    val warnBrush = remember(ext.suspicious) {
+        Brush.verticalGradient(listOf(ext.suspicious, ext.suspicious.copy(alpha = 0.45f)))
+    }
+
+    GlassCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column {
+                Text(
+                    text = "आपकी सप्ताहिक सुरक्षा",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "पिछले 7 दिनों की स्कैन गतिविधि",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = ext.subtleText
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = ext.safeContainer
+            ) {
+                Text(
+                    text = "$totalScans SCANS",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ext.safe,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(110.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.Bottom
+        ) {
+            points.forEach { day ->
+                val targetHeightRatio = (day.scanCount.toFloat() / maxVal.toFloat()).coerceIn(0.14f, 1f)
+                val animatedRatio by animateFloatAsState(
+                    targetValue = targetHeightRatio,
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy),
+                    label = "bar_${day.dayShortHindi}"
+                )
+                val barBrush = if (day.threatCount >= 2) warnBrush else primaryBrush
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Bottom,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = "${day.scanCount}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ext.subtleText
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(20.dp)
+                            .height((68 * animatedRatio).dp)
+                            .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp))
+                            .background(barBrush)
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = day.dayShortHindi,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MessageGuardCard(
+    input: String,
+    isLoading: Boolean,
+    result: ScanResult?,
+    onInputChange: (String) -> Unit,
+    onPasteAndCheck: () -> Unit,
+    onCheckNow: () -> Unit,
+    onCopyReply: (String) -> Unit,
+    onShareReply: (String) -> Unit
+) {
+    val ext = LocalScamLensColors.current
+    GlassCard(accentBorderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Shield,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.secondary
+                )
+                Column {
+                    Text(
+                        text = "Message Guard",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "WhatsApp/SMS जांचें और सुरक्षित जवाब पाएं",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = ext.subtleText
+                    )
+                }
+            }
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.secondaryContainer
+            ) {
+                Text(
+                    text = "AUTO-CHECK",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        OutlinedTextField(
+            value = input,
+            onValueChange = onInputChange,
+            maxLines = 3,
+            placeholder = {
+                Text("कॉपी किया गया WhatsApp या SMS यहाँ पेस्ट करें...", color = ext.subtleText)
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("message_guard_input"),
+            shape = RoundedCornerShape(14.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = MaterialTheme.colorScheme.secondary,
+                unfocusedBorderColor = ext.glassBorder
+            )
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            OutlinedButton(
+                onClick = onPasteAndCheck,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(46.dp)
+                    .testTag("message_guard_paste_btn"),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, ext.glassBorder)
+            ) {
+                Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Paste & Check", maxLines = 1)
+            }
+
+            Button(
+                onClick = onCheckNow,
+                enabled = !isLoading,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(46.dp)
+                    .testTag("message_guard_verify_btn"),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                } else {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("सुरक्षित जवाब बनाएं", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = result != null,
+            enter = fadeIn() + expandVertically()
+        ) {
+            result?.let { guardResult ->
+                val accent = when (guardResult.verdict) {
+                    VerdictLevel.SAFE -> ext.safe
+                    VerdictLevel.SUSPICIOUS -> ext.suspicious
+                    VerdictLevel.HIGH_RISK -> ext.danger
+                }
+                Column(modifier = Modifier.padding(top = 12.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                text = "${guardResult.verdict.label} (${guardResult.riskScore}/100) — सुरक्षित उत्तर:",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = accent,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = guardResult.safeReplyHindi,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = { onCopyReply(guardResult.safeReplyHindi) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.height(40.dp)
+                                ) {
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text("Copy Reply")
+                                }
+                                Button(
+                                    onClick = { onShareReply(guardResult.safeReplyHindi) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.height(40.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text("Send")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

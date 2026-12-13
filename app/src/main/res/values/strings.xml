@@ -1,0 +1,34 @@
+<resources>
+    <string name="app_name">ScamLens</string>
+    <string name="app_subtitle">THREAT INTELLIGENCE</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_scan">Scan</string>
+    <string name="nav_you">You</string>
+    <string name="badge_ai_on">AI ON</string>
+    <string name="badge_rule_mode">RULE MODE</string>
+    <string name="assistant_prompt_title">Talk to your assistant</string>
+    <string name="scanner_placeholder">Paste a suspicious SMS, email or message...</string>
+    <string name="link_placeholder">https://suspicious-link.xyz/verify-kyc</string>
+    <string name="file_placeholder">e.g. SBI_KYC_Update_v2.apk or Invoice_492.pdf.exe</string>
+    <string name="action_check_scam">Check for Scam</string>
+    <string name="action_paste">पेस्ट करें</string>
+    <string name="action_qr_scan">QR स्कैन</string>
+    <string name="sample_scam">नमूना घोटाला</string>
+    <string name="sample_lottery">लॉटरी झांसा</string>
+    <string name="sample_safe">सेफ मैसेज</string>
+    <string name="quick_upi_title">नंबर / UPI जांच</string>
+    <string name="tab_phone">फोन नंबर</string>
+    <string name="tab_upi">UPI आईडी</string>
+    <string name="phone_placeholder">98765 43210</string>
+    <string name="upi_placeholder">name@upi</string>
+    <string name="action_verify">जांचें</string>
+    <string name="ai_advice_title">AI सलाह</string>
+    <string name="copy_report">Copy Report</string>
+    <string name="share_whatsapp">Share to SMS / WhatsApp</string>
+    <string name="weekly_graph_title">आपकी सप्ताहिक सुरक्षा</string>
+    <string name="live_alerts_title">लाइव स्कैम अलर्ट</string>
+    <string name="inspect_similar">इसकी जांच करें</string>
+    <string name="message_guard_title">Message Guard</string>
+    <string name="scan_folder_title">स्कैन फोल्डर</string>
+    <string name="theme_switcher_title">Theme Switcher</string>
+</resources>
