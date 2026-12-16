@@ -120,4 +120,50 @@ class AdminBackendClient {
             Result.failure(e)
         }
     }
+
+    /**
+     * Looks up whether an Email ID is already linked to the verified mobile number.
+     */
+    suspend fun lookupEmailByMobile(
+        baseUrl: String,
+        mobileNumber: String
+    ): Result<String?> = withContext(Dispatchers.IO) {
+        val cleanBase = sanitizeBaseUrl(baseUrl)
+            ?: return@withContext Result.failure(IllegalArgumentException("Admin endpoint unavailable"))
+
+        val payload = JSONObject().apply {
+            put("mobile", mobileNumber.trim())
+        }.toString()
+
+        val builder = Request.Builder()
+            .url("$cleanBase/api/users/lookup-email-by-mobile")
+            .post(payload.toRequestBody(jsonMediaType))
+            .header("Accept", "application/json")
+
+        val rawIngestKey = BuildConfig.APP_INGEST_KEY.trim()
+        val ingestKey = if (rawIngestKey.startsWith("YOUR_") || rawIngestKey.startsWith("MY_")) "" else rawIngestKey
+        if (ingestKey.isNotEmpty()) {
+            builder.header("x-app-ingest-key", ingestKey)
+        }
+
+        try {
+            client.newCall(builder.build()).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return@withContext Result.failure(IllegalStateException("Lookup HTTP ${response.code}"))
+                }
+                val body = response.body?.string().orEmpty()
+                val json = JSONObject(body)
+                val found = json.optBoolean("found", false)
+                val email = json.optString("email").trim().lowercase()
+                if (found && email.isNotBlank() && email != "null") {
+                    Result.success(email)
+                } else {
+                    Result.success(null)
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Email lookup by mobile unavailable: ${e.message}")
+            Result.failure(e)
+        }
+    }
 }

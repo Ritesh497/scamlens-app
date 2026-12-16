@@ -88,7 +88,6 @@ import java.util.concurrent.Executors
 @Composable
 fun AssistantDrawerModal(
     userName: String,
-    isAiOnline: Boolean,
     lockedScan: ScanResult? = null,
     messages: List<ChatMessage>,
     isTyping: Boolean,
@@ -145,9 +144,9 @@ fun AssistantDrawerModal(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = if (isAiOnline) "Gemini AI सुरक्षा लाइव" else "Rule Mode ऑफलाइन सहायता",
+                            text = "Gemini AI • Scam & Cyber-Safety",
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (isAiOnline) ext.safe else ext.suspicious
+                            color = ext.safe
                         )
                     }
                 }

@@ -3,11 +3,13 @@ package com.example
 import com.example.ai.HeuristicScamAnalyzer
 import com.example.ai.ScamScopeGuard
 import com.example.ai.ScopeDecision
+import com.example.auth.normalizePhoneForOtp
 import com.example.model.AnalysisEngine
 import com.example.model.ScanCategory
 import com.example.model.ScanResult
 import com.example.model.VerdictLevel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -67,7 +69,28 @@ class ScamAnalyzerTest {
             assertTrue("Expected blocked for: $query", decision is ScopeDecision.LocalResponse)
             val local = decision as ScopeDecision.LocalResponse
             assertTrue(local.isOutOfScope)
-            assertTrue(local.message.contains("Yeh sawal aap kisi aur AI se pooch sakte hain."))
+            assertEquals(
+                "Yeh sawal aap kisi aur AI se pooch sakte hain. Mujhse only for aap scam ke related sawal pooch sakte hain.",
+                local.message
+            )
+        }
+    }
+
+    @Test
+    fun creatorIdentityQuestionsReturnRiteshTechnology() {
+        val creatorQueries = listOf(
+            "Tumhe kisne banaya?",
+            "Who made you?",
+            "Developer ka naam kya hai?",
+            "Kis company ne ye app banaya?"
+        )
+        creatorQueries.forEach { query ->
+            val decision = ScamScopeGuard.evaluateAssistantInput(query)
+            assertTrue("Expected local creator reply for: $query", decision is ScopeDecision.LocalResponse)
+            val local = decision as ScopeDecision.LocalResponse
+            assertEquals(false, local.isOutOfScope)
+            assertTrue(local.message.contains("Ritesh Technology"))
+            assertTrue(local.message.contains("Ritesh"))
         }
     }
 
@@ -107,5 +130,14 @@ class ScamAnalyzerTest {
 
         val upiDecision = ScamScopeGuard.evaluateScannerInput("cashback@ybl", ScanCategory.UPI)
         assertEquals(ScopeDecision.InScope, upiDecision)
+    }
+
+    @Test
+    fun normalizePhoneForOtpValidation() {
+        assertEquals("+919876543210", normalizePhoneForOtp("9876543210"))
+        assertEquals("+919876543210", normalizePhoneForOtp("+91 98765 43210"))
+        assertEquals("+14155552671", normalizePhoneForOtp("+1 415 555 2671"))
+        assertNull(normalizePhoneForOtp("12345"))
+        assertNull(normalizePhoneForOtp("abc"))
     }
 }

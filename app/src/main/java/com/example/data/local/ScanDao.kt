@@ -14,8 +14,17 @@ interface ScanDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertScan(record: ScanRecordEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(records: List<ScanRecordEntity>)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM scan_records WHERE userId = :userId AND cloudDocId = :cloudDocId)")
+    suspend fun existsByCloudDocId(userId: String, cloudDocId: String): Boolean
+
     @Query("DELETE FROM scan_records WHERE id = :id AND userId = :userId")
     suspend fun deleteScanByIdForUser(id: Long, userId: String)
+
+    @Query("DELETE FROM scan_records WHERE cloudDocId = :cloudDocId AND userId = :userId")
+    suspend fun deleteScanByCloudIdForUser(cloudDocId: String, userId: String)
 
     @Query("DELETE FROM scan_records WHERE userId = :userId")
     suspend fun clearAllForUser(userId: String)

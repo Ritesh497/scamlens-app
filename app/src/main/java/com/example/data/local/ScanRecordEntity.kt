@@ -10,6 +10,7 @@ import com.example.model.VerdictLevel
 @Entity(tableName = "scan_records")
 data class ScanRecordEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val cloudDocId: String = "",
     val userId: String,
     val snippet: String,
     val fullInput: String,
@@ -27,18 +28,19 @@ data class ScanRecordEntity(
 ) {
     fun toDomain(): ScanResult = ScanResult(
         id = id,
+        cloudDocId = cloudDocId,
         userId = userId,
         snippet = snippet,
         fullInput = fullInput,
-        category = runCatching { ScanCategory.valueOf(categoryName) }.getOrDefault(ScanCategory.TEXT),
+        category = enumValues<ScanCategory>().firstOrNull { it.name == categoryName } ?: ScanCategory.TEXT,
         riskScore = riskScore,
-        verdict = runCatching { VerdictLevel.valueOf(verdictName) }.getOrDefault(VerdictLevel.SUSPICIOUS),
+        verdict = enumValues<VerdictLevel>().firstOrNull { it.name == verdictName } ?: VerdictLevel.SUSPICIOUS,
         summary = summary,
         redFlags = redFlagsSerialized.split("|||").filter { it.isNotBlank() },
         sourceInsight = sourceInsight,
         aiAdviceHindi = aiAdviceHindi,
         safeReplyHindi = safeReplyHindi,
-        engine = runCatching { AnalysisEngine.valueOf(engineName) }.getOrDefault(AnalysisEngine.RULE_FALLBACK),
+        engine = enumValues<AnalysisEngine>().firstOrNull { it.name == engineName } ?: AnalysisEngine.RULE_FALLBACK,
         fallbackReason = fallbackReason,
         timestampMillis = timestampMillis
     )
@@ -46,6 +48,7 @@ data class ScanRecordEntity(
     companion object {
         fun fromDomain(result: ScanResult, userId: String): ScanRecordEntity = ScanRecordEntity(
             id = result.id,
+            cloudDocId = result.cloudDocId,
             userId = userId,
             snippet = result.snippet,
             fullInput = result.fullInput,

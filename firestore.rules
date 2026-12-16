@@ -1,0 +1,165 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.userId == request.auth.uid &&
+             data.email is string &&
+             data.email.size() >= 3 &&
+             data.email.size() <= 160 &&
+             data.mobileNumber is string &&
+             data.mobileNumber.size() >= 10 &&
+             data.mobileNumber.size() <= 20 &&
+             data.displayName is string &&
+             data.displayName.size() >= 1 &&
+             data.displayName.size() <= 60 &&
+             data.themeId is string &&
+             data.themeId.size() >= 1 &&
+             data.themeId.size() <= 40 &&
+             data.autoScanOnPaste is bool &&
+             data.syncedToAdmin is bool &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidCategory(cat) {
+      return cat in ['TEXT', 'LINK', 'FILE', 'PHONE', 'UPI', 'QR'];
+    }
+
+    function isValidVerdict(v) {
+      return v in ['SAFE', 'SUSPICIOUS', 'HIGH_RISK'];
+    }
+
+    function isValidEngine(eng) {
+      return eng in ['GEMINI_AI', 'CUSTOM_GEMINI', 'RULE_FALLBACK'];
+    }
+
+    function isValidScanRecord(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.userId == request.auth.uid &&
+             data.snippet is string &&
+             data.snippet.size() >= 1 &&
+             data.snippet.size() <= 300 &&
+             data.fullInput is string &&
+             data.fullInput.size() >= 1 &&
+             data.fullInput.size() <= 8000 &&
+             data.category is string &&
+             isValidCategory(data.category) &&
+             data.riskScore is int &&
+             data.riskScore >= 0 &&
+             data.riskScore <= 100 &&
+             data.verdict is string &&
+             isValidVerdict(data.verdict) &&
+             data.summary is string &&
+             data.summary.size() <= 1000 &&
+             data.redFlags is list &&
+             data.redFlags.size() <= 10 &&
+             (data.redFlags.size() == 0 || data.redFlags[0] is string) &&
+             data.sourceInsight is string &&
+             data.sourceInsight.size() <= 500 &&
+             data.aiAdviceHindi is string &&
+             data.aiAdviceHindi.size() <= 2500 &&
+             data.safeReplyHindi is string &&
+             data.safeReplyHindi.size() <= 1500 &&
+             data.engine is string &&
+             isValidEngine(data.engine) &&
+             (!('fallbackReason' in data) || (data.fallbackReason is string && data.fallbackReason.size() <= 300)) &&
+             data.timestampMillis is int &&
+             data.timestampMillis >= 0 &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'email', 'mobileNumber', 'displayName',
+                         'themeId', 'autoScanOnPaste', 'syncedToAdmin',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'email', 'mobileNumber', 'displayName',
+                         'themeId', 'autoScanOnPaste', 'syncedToAdmin',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidUserProfile(incoming(), userId) &&
+                       (
+                         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['themeId', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['autoScanOnPaste', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['syncedToAdmin', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'email', 'mobileNumber', 'displayName', 'syncedToAdmin', 'updatedAt'
+                         ])
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /scans/{scanId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(scanId);
+        allow list: if isOwner(userId) && isValidId(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(scanId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'snippet', 'fullInput', 'category', 'riskScore',
+                           'verdict', 'summary', 'redFlags', 'sourceInsight',
+                           'aiAdviceHindi', 'safeReplyHindi', 'engine', 'timestampMillis',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'snippet', 'fullInput', 'category', 'riskScore',
+                           'verdict', 'summary', 'redFlags', 'sourceInsight',
+                           'aiAdviceHindi', 'safeReplyHindi', 'engine', 'fallbackReason',
+                           'timestampMillis', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidScanRecord(incoming(), userId);
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(scanId);
+      }
+    }
+  }
+}

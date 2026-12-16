@@ -7,6 +7,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -27,10 +29,14 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.QrCodeScanner
@@ -49,6 +55,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -62,6 +69,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -75,6 +83,7 @@ import com.example.ui.components.AppUpdateBanner
 import com.example.ui.components.GlassCard
 import com.example.ui.components.ProtectionScoreRing
 import com.example.ui.components.QuickNumberUpiCard
+import com.example.ui.components.bouncyPress
 import com.example.ui.theme.LocalScamLensColors
 import com.example.viewmodel.ScamLensUiState
 
@@ -96,6 +105,9 @@ fun HomeScreen(
     onShareText: (String) -> Unit,
     onUpdateNow: (AppUpdateConfig) -> Unit,
     onDismissUpdate: () -> Unit,
+    onHomeChatInputChange: (String) -> Unit,
+    onSendHomeChat: () -> Unit,
+    onDismissHomeChatReply: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val ext = LocalScamLensColors.current
@@ -104,13 +116,14 @@ fun HomeScreen(
         state.scanHistory.count { it.verdict == VerdictLevel.HIGH_RISK }
     }
 
-    Box(
+    Column(
         modifier = modifier.fillMaxSize(),
-        contentAlignment = Alignment.TopCenter
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
         LazyColumn(
             modifier = Modifier
-                .fillMaxSize()
+                .weight(1f)
+                .fillMaxWidth()
                 .widthIn(max = 620.dp),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -174,6 +187,7 @@ fun HomeScreen(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .bouncyPress(0.985f)
                             .testTag("home_assistant_card")
                     ) {
                         Row(
@@ -226,6 +240,7 @@ fun HomeScreen(
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
+                            .bouncyPress()
                             .testTag("home_quick_scan_btn"),
                         shape = RoundedCornerShape(16.dp)
                     ) {
@@ -242,6 +257,7 @@ fun HomeScreen(
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
+                            .bouncyPress()
                             .testTag("home_quick_qr_btn"),
                         shape = RoundedCornerShape(16.dp),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f))
@@ -349,6 +365,7 @@ fun HomeScreen(
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .height(42.dp)
+                                        .bouncyPress()
                                         .testTag("inspect_alert_button")
                                 ) {
                                     Text("इसकी जांच करें")
@@ -397,7 +414,207 @@ fun HomeScreen(
                 )
             }
 
-            item { Spacer(modifier = Modifier.height(16.dp)) }
+            item { Spacer(modifier = Modifier.height(8.dp)) }
+        }
+
+        // Docked Bottom AI Typing Pad
+        HomeAiTypingBar(
+            input = state.homeChatInput,
+            isSending = state.isHomeChatSending,
+            promptText = state.homeChatPrompt,
+            replyText = state.homeChatReply,
+            usedFallback = state.homeChatUsedFallback,
+            onInputChange = onHomeChatInputChange,
+            onSend = onSendHomeChat,
+            onDismissReply = onDismissHomeChatReply,
+            onOpenFullAssistant = onOpenAssistant
+        )
+    }
+}
+
+@Composable
+private fun HomeAiTypingBar(
+    input: String,
+    isSending: Boolean,
+    promptText: String?,
+    replyText: String?,
+    usedFallback: Boolean,
+    onInputChange: (String) -> Unit,
+    onSend: () -> Unit,
+    onDismissReply: () -> Unit,
+    onOpenFullAssistant: () -> Unit
+) {
+    val ext = LocalScamLensColors.current
+    Surface(
+        color = ext.glassCard.copy(alpha = 0.96f),
+        border = BorderStroke(1.dp, ext.glassBorder),
+        tonalElevation = 6.dp,
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 620.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            AnimatedVisibility(
+                visible = replyText != null || isSending,
+                enter = fadeIn() + expandVertically(
+                    animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)
+                ),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("home_ai_reply_card")
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = promptText?.let { "सवाल: $it" } ?: "ScamLens AI",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(
+                                    onClick = onOpenFullAssistant,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    modifier = Modifier.testTag("home_chat_open_full_btn")
+                                ) {
+                                    Text("Full Chat", style = MaterialTheme.typography.labelSmall)
+                                }
+                                IconButton(
+                                    onClick = onDismissReply,
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .testTag("home_chat_close_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Dismiss reply",
+                                        modifier = Modifier.size(16.dp),
+                                        tint = ext.subtleText
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        if (isSending && replyText.isNullOrBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(15.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Text(
+                                    text = "AI जवाब तैयार हो रहा है...",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = ext.subtleText
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = replyText.orEmpty(),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 6,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (usedFallback) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "• Local offline guidance",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ext.suspicious
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = onInputChange,
+                    singleLine = true,
+                    placeholder = {
+                        Text(
+                            text = "Scam, link, number ya UPI poochein...",
+                            color = ext.subtleText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { onSend() }),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("home_ai_typing_input"),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = ext.glassBorder
+                    )
+                )
+
+                Button(
+                    onClick = onSend,
+                    enabled = !isSending && input.isNotBlank(),
+                    shape = RoundedCornerShape(16.dp),
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier
+                        .size(50.dp)
+                        .bouncyPress()
+                        .testTag("home_ai_send_button")
+                ) {
+                    if (isSending) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                            contentDescription = "Send question to ScamLens AI"
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -576,6 +793,7 @@ private fun MessageGuardCard(
                 modifier = Modifier
                     .weight(1f)
                     .height(46.dp)
+                    .bouncyPress()
                     .testTag("message_guard_paste_btn"),
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, ext.glassBorder)
@@ -591,6 +809,7 @@ private fun MessageGuardCard(
                 modifier = Modifier
                     .weight(1f)
                     .height(46.dp)
+                    .bouncyPress()
                     .testTag("message_guard_verify_btn"),
                 shape = RoundedCornerShape(14.dp)
             ) {
@@ -643,7 +862,7 @@ private fun MessageGuardCard(
                                 OutlinedButton(
                                     onClick = { onCopyReply(guardResult.safeReplyHindi) },
                                     shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.height(40.dp)
+                                    modifier = Modifier.height(40.dp).bouncyPress()
                                 ) {
                                     Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
                                     Spacer(modifier = Modifier.width(5.dp))
@@ -652,7 +871,7 @@ private fun MessageGuardCard(
                                 Button(
                                     onClick = { onShareReply(guardResult.safeReplyHindi) },
                                     shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.height(40.dp)
+                                    modifier = Modifier.height(40.dp).bouncyPress()
                                 ) {
                                     Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(15.dp))
                                     Spacer(modifier = Modifier.width(5.dp))

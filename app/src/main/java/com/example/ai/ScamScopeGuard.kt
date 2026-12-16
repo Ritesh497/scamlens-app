@@ -13,16 +13,18 @@ sealed class ScopeDecision {
 
 /**
  * Fast, deterministic local scope & intent filter executed BEFORE any Gemini API call.
- * Ensures ScamLens only sends cyber-safety, scam, SMS, link, phone, UPI, file, or QR checks
- * to Gemini API and blocks general-knowledge or unrelated prompts immediately on-device.
+ * Handles creator identity locally and blocks non-scam/unrelated prompts immediately on-device.
  */
 object ScamScopeGuard {
 
     const val OUT_OF_SCOPE_MESSAGE =
-        "Yeh sawal aap kisi aur AI se pooch sakte hain. ScamLens sirf SMS, link, phone number, UPI ID, QR aur scam/cyber-safety jaanch ke liye bana hai."
+        "Yeh sawal aap kisi aur AI se pooch sakte hain. Mujhse only for aap scam ke related sawal pooch sakte hain."
+
+    const val CREATOR_IDENTITY_REPLY =
+        "Mujhe Ritesh Technology naam ki company ne banaya hai aur mere developer ka naam Ritesh hai."
 
     private const val GREETING_REPLY =
-        "नमस्ते! मैं ScamLens सहायक हूँ। कोई संदिग्ध SMS, लिंक, फोन नंबर, UPI ID, QR या फ्रॉड से जुड़ा सवाल पूछें।"
+        "नमस्ते! मैं ScamLens AI सहायक हूँ। आप मुझसे किसी संदिग्ध SMS, लिंक, फोन नंबर, UPI ID, QR या ऑनलाइन फ्रॉड के बारे में पूछ सकते हैं।"
 
     private val urlOrDomainRegex = Regex(
         pattern = "(https?://[^\\s]+|www\\.[^\\s]+|\\b[a-z0-9-]+\\.(com|in|co\\.in|org|net|xyz|click|top|buzz|tk|ml|ga|cf|gq|icu|vip|info|io|app|gov\\.in|edu|me|ly|gl)(/[^\\s]*)?)",
@@ -39,14 +41,28 @@ object ScamScopeGuard {
         "नमस्ते", "हैलो", "हेलो"
     )
 
+    private val creatorIdentityPhrases = listOf(
+        "kisne banaya", "kisne bnaya", "banaya kisne", "bnaya kisne",
+        "tumhe kisne", "tujhe kisne", "aapko kisne", "app kisne", "app ko kisne",
+        "scamlens kisne", "ye app kisne", "yeh app kisne", "kisne develop",
+        "kisne design", "kis company", "company ka naam", "company name",
+        "who made you", "who created you", "who built you", "who developed you",
+        "who made this app", "who created this app", "who built this app",
+        "your creator", "your developer", "your founder", "your owner",
+        "who is your creator", "who is your developer", "who is the developer",
+        "developer kaun", "developer kon", "creator kaun", "creator kon",
+        "founder kaun", "owner kaun", "tumhara developer", "tumhara creator",
+        "developer name", "creator name", "developer ka naam", "creator ka naam",
+        "ritesh technology", "किसने बनाया", "तुम्हें किसने बनाया", "आपको किसने बनाया",
+        "डेवलपर कौन", "कंपनी का नाम"
+    )
+
     private val cyberSecurityKeywords = listOf(
-        // English threat / scam / safety keywords
         "scam", "fraud", "phish", "phishing", "spam", "fake", "legit", "genuine",
         "safe", "unsafe", "safety", "risk", "risky", "danger", "dangerous", "threat",
         "hack", "hacked", "hacker", "malware", "virus", "trojan", "spyware", "ransomware",
         "suspicious", "spoof", "typosquat", "verify", "verification", "trust", "scammer",
         "cyber", "cybercrime", "1930", "complaint", "report", "block", "freeze",
-        // Channels & payment / identity tokens
         "sms", "whatsapp", "email", "mail", "message", "msg", "link", "url", "website",
         "webpage", "domain", "site", "qr", "barcode", "otp", "pin", "mpin", "upi",
         "cvv", "kyc", "pan", "aadhaar", "aadhar", "bank", "account", "card", "debit",
@@ -60,7 +76,6 @@ object ScamScopeGuard {
         "customer care", "number", "phone", "call", "payment", "pay", "transfer",
         "deduct", "deducted", "debited", "credited", "olx", "delivered", "order",
         "amazon", "flipkart", "delhivery", "bluedart", "indpost", "scamlens",
-        // Hinglish & Hindi
         "ghotala", "thagi", "dhokha", "farzi", "nakli", "asli", "surakshit", "khatra",
         "khatarnak", "sandeh", "sandigdh", "janch", "jaanch", "bachav", "paise", "paisa",
         "khata", "kat gaye", "kata", "inaam", "inam", "lotari", "madad", "sahayata",
@@ -79,21 +94,17 @@ object ScamScopeGuard {
     )
 
     private val obviousOutOfScopePatterns = listOf(
-        // General knowledge / science / history / politics
         "prime minister", "president", "chief minister", "pradhanmantri", "pm of",
         "capital of", "rajdhani", "history of", "who invented", "who discovered",
-        "who wrote", "who is the", "kaun hai", "kahan hai", "kab hua", "photosynthesis",
+        "who wrote", "who is the", "kahan hai", "kab hua", "photosynthesis",
         "quantum", "gravity", "black hole", "solar system", "planet", "biology", "chemistry",
         "physics", "geography", "taj mahal", "eiffel tower", "world war", "constitution",
         "gdp", "population", "currency of",
-        // Coding & tech homework
         "python", "javascript", "java code", "kotlin code", "c++", "html", "css", "sql",
         "write a program", "write code", "code likho", "program likho", "algorithm",
         "leetcode", "react", "node.js", "fix this bug", "regex for",
-        // Math & calculations
         "solve ", "calculate", "derivative", "integral", "algebra", "trigonometry",
         "square root", "kitna hota hai", "equation",
-        // Creative writing, entertainment, food, sports, lifestyle, weather
         "poem", "kavita", "shayari", "story", "kahani", "joke", "chutkula",
         "essay", "nibandh", "letter to", "leave application", "speech on", "resume",
         "recipe", "banane ki vidhi", "cook ", "biryani", "paneer", "pasta", "cake",
@@ -114,6 +125,16 @@ object ScamScopeGuard {
         "generate a ", "create a ", "kya hai ", "kaun tha ", "kaun hai ", "batao "
     )
 
+    fun isCreatorIdentityQuestion(text: String): Boolean {
+        val lower = text.trim().lowercase()
+        if (creatorIdentityPhrases.any { it in lower }) return true
+        val asksAboutMaking = ("made" in lower || "created" in lower || "banaya" in lower || "bnaya" in lower ||
+            "developer" in lower || "creator" in lower || "founder" in lower || "company" in lower)
+        val targetsApp = ("you" in lower || "tum" in lower || "aap" in lower || "app" in lower ||
+            "scamlens" in lower || "this" in lower || "yeh" in lower || "ye" in lower || "kaun" in lower || "who" in lower)
+        return asksAboutMaking && targetsApp
+    }
+
     fun evaluateAssistantInput(
         userMessage: String,
         activeScanContext: ScanResult? = null
@@ -128,11 +149,14 @@ object ScamScopeGuard {
             return ScopeDecision.LocalResponse(GREETING_REPLY, isOutOfScope = false)
         }
 
+        if (isCreatorIdentityQuestion(trimmed)) {
+            return ScopeDecision.LocalResponse(CREATOR_IDENTITY_REPLY, isOutOfScope = false)
+        }
+
         val hasArtifact = hasCyberArtifact(trimmed)
         val hasCyberKeyword = hasCyberKeyword(lower)
         val hasOutOfScopeTopic = hasObviousOutOfScopeTopic(lower)
 
-        // Even when a scanned link is active, refuse clearly unrelated general-AI queries
         if (hasOutOfScopeTopic && !hasArtifact && !hasCyberKeyword) {
             return ScopeDecision.LocalResponse(OUT_OF_SCOPE_MESSAGE, isOutOfScope = true)
         }
@@ -141,7 +165,6 @@ object ScamScopeGuard {
             return ScopeDecision.InScope
         }
 
-        // If user opened chat from a specific scanned link/item, allow short follow-ups about that scan
         if (activeScanContext != null && !hasOutOfScopeTopic) {
             val isFollowUpAboutScan = scanFollowUpTerms.any { it in lower }
             if (isFollowUpAboutScan) {
@@ -161,6 +184,10 @@ object ScamScopeGuard {
             return ScopeDecision.LocalResponse(OUT_OF_SCOPE_MESSAGE, isOutOfScope = true)
         }
         val lower = trimmed.lowercase()
+
+        if (isCreatorIdentityQuestion(trimmed)) {
+            return ScopeDecision.LocalResponse(CREATOR_IDENTITY_REPLY, isOutOfScope = false)
+        }
 
         val hasArtifact = hasCyberArtifact(trimmed)
         val hasCyberKeyword = hasCyberKeyword(lower)
@@ -213,10 +240,8 @@ object ScamScopeGuard {
                 } else if (hasOutOfScopeTopic || looksLikeGeneralQuestion(lower)) {
                     ScopeDecision.LocalResponse(OUT_OF_SCOPE_MESSAGE, isOutOfScope = true)
                 } else if (trimmed.length < 18 && !trimmed.contains("\n")) {
-                    // Short non-scam phrases/chat like "good morning" or "how are you" -> don't waste Gemini API
                     ScopeDecision.LocalResponse(OUT_OF_SCOPE_MESSAGE, isOutOfScope = true)
                 } else {
-                    // Multi-sentence suspicious messages without known keywords can still be inspected
                     ScopeDecision.InScope
                 }
             }
@@ -242,7 +267,6 @@ object ScamScopeGuard {
 
     private fun hasObviousOutOfScopeTopic(lower: String): Boolean {
         if (obviousOutOfScopePatterns.any { it in lower }) return true
-        // Simple math expression like "25 + 30" or "12 * 12"
         if (Regex("^\\s*\\d+\\s*[+\\-*/x×÷]\\s*\\d+\\s*[=?]*\\s*$", RegexOption.IGNORE_CASE).matches(lower)) {
             return true
         }

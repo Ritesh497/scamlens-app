@@ -23,6 +23,17 @@ class ScanHistoryRepository(
         return scanDao.insertScan(ScanRecordEntity.fromDomain(result, userId))
     }
 
+    suspend fun reconcileCloudScans(userId: String, cloudScans: List<ScanResult>) {
+        if (cloudScans.isEmpty()) return
+        ensureUserSpaceDir(userId)
+        val missing = cloudScans.filter { scan ->
+            scan.cloudDocId.isNotBlank() && !scanDao.existsByCloudDocId(userId, scan.cloudDocId)
+        }
+        if (missing.isNotEmpty()) {
+            scanDao.insertAll(missing.map { ScanRecordEntity.fromDomain(it.copy(id = 0L), userId) })
+        }
+    }
+
     suspend fun deleteScanForUser(id: Long, userId: String) {
         scanDao.deleteScanByIdForUser(id, userId)
     }

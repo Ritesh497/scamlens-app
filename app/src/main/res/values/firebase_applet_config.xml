@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8" standalone="no"?>
 <resources>
+    <string name="firestore_database_id" translatable="false">ai-studio-android-scamlens-af9096ba-d66b-47ce-9022-cc6b62b46fd4</string>
     <string name="recaptcha_site_key" translatable="false">6Le750UuAAAAAPS7KCyWN3Mqm6DIOJZMH9j6VykR</string>
 </resources>

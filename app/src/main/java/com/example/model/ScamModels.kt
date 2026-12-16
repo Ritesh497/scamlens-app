@@ -52,6 +52,7 @@ data class AppUpdateConfig(
 
 data class ScanResult(
     val id: Long = 0L,
+    val cloudDocId: String = "",
     val userId: String = "",
     val snippet: String,
     val fullInput: String,

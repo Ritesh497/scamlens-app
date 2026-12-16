@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -13,16 +12,13 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,7 +33,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
@@ -69,10 +64,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -83,6 +80,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -97,6 +95,36 @@ import com.example.model.VerdictLevel
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalScamLensColors
 import kotlinx.coroutines.delay
+
+/**
+ * Apple/iOS-grade spring press micro-interaction that never blocks clicks or scroll gestures.
+ */
+fun Modifier.bouncyPress(pressedScale: Float = 0.97f): Modifier = composed {
+    var pressed by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) pressedScale else 1f,
+        animationSpec = spring(
+            dampingRatio = 0.72f,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "bouncyPressScale"
+    )
+    this
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    awaitFirstDown(requireUnconsumed = false)
+                    pressed = true
+                    waitForUpOrCancellation()
+                    pressed = false
+                }
+            }
+        }
+}
 
 @Composable
 fun ScamLensLogoMark(
@@ -126,7 +154,6 @@ fun ScamLensLogoMark(
             brush = Brush.linearGradient(listOf(primary, secondary)),
             style = Stroke(width = w * 0.065f)
         )
-        // Magnifying lens aperture inside the shield
         val center = Offset(w * 0.48f, h * 0.48f)
         val radius = w * 0.18f
         drawCircle(
@@ -150,30 +177,19 @@ fun ScamLensLogoMark(
     }
 }
 
+/**
+ * Clean header bar with custom ScamLens mark and title only (AI/Rule Mode top badge removed).
+ */
 @Composable
 fun ScamLensHeaderBar(
-    isAiOnline: Boolean,
-    onBadgeClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val ext = LocalScamLensColors.current
-    val infiniteTransition = rememberInfiniteTransition(label = "pulse")
-    val pulseAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(950, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "dotAlpha"
-    )
-
     Row(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.Start
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -195,36 +211,6 @@ fun ScamLensHeaderBar(
                 )
             }
         }
-
-        val badgeColor = if (isAiOnline) ext.safe else ext.suspicious
-        val badgeBg = if (isAiOnline) ext.safeContainer else ext.suspiciousContainer
-        Surface(
-            onClick = onBadgeClick,
-            shape = RoundedCornerShape(50),
-            color = badgeBg,
-            border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.45f)),
-            modifier = Modifier.testTag("ai_status_badge")
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .graphicsLayer { alpha = pulseAlpha }
-                        .clip(CircleShape)
-                        .background(badgeColor)
-                )
-                Text(
-                    text = if (isAiOnline) "AI ON" else "RULE MODE",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = badgeColor,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
     }
 }
 
@@ -242,7 +228,7 @@ fun GlassCard(
     if (onClick != null) {
         Card(
             onClick = onClick,
-            modifier = modifier.fillMaxWidth(),
+            modifier = modifier.fillMaxWidth().bouncyPress(0.985f),
             shape = shape,
             colors = CardDefaults.cardColors(containerColor = ext.glassCard),
             border = BorderStroke(1.dp, borderColor),
@@ -278,14 +264,14 @@ fun ProtectionScoreRing(
     val ext = LocalScamLensColors.current
     val animatedScore by animateIntAsState(
         targetValue = score,
-        animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 800, easing = FastOutSlowInEasing),
         label = "scoreInt"
     )
     val sweepFraction by animateFloatAsState(
         targetValue = (score.coerceIn(0, 100)) / 100f,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioLowBouncy,
-            stiffness = Spring.StiffnessLow
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
         ),
         label = "scoreSweep"
     )
@@ -368,7 +354,7 @@ fun ScanResultCard(
 
     val animatedProgress by animateFloatAsState(
         targetValue = result.riskScore / 100f,
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
         label = "riskProgress"
     )
 
@@ -376,7 +362,6 @@ fun ScanResultCard(
         modifier = modifier.testTag("scan_result_card"),
         accentBorderColor = accentColor.copy(alpha = 0.65f)
     ) {
-        // Header row: Verdict badge + Risk Score pill
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -442,7 +427,6 @@ fun ScanResultCard(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Animated Risk Meter Bar
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -470,7 +454,6 @@ fun ScanResultCard(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Engine + Source Insight Pill
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -485,7 +468,7 @@ fun ScanResultCard(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(
-                        imageVector = if (result.engine == AnalysisEngine.GEMINI_AI) Icons.Rounded.AutoAwesome else Icons.Rounded.Shield,
+                        imageVector = if (result.engine != AnalysisEngine.RULE_FALLBACK) Icons.Rounded.AutoAwesome else Icons.Rounded.Shield,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(13.dp)
@@ -525,7 +508,6 @@ fun ScanResultCard(
         HorizontalDivider(color = ext.glassBorder)
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Red flags breakdown
         Text(
             text = "DETECTED SIGNALS & RED FLAGS",
             style = MaterialTheme.typography.labelSmall,
@@ -556,7 +538,6 @@ fun ScanResultCard(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // AI सलाह (Hindi Advice Box)
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = containerColor.copy(alpha = 0.65f),
@@ -592,7 +573,6 @@ fun ScanResultCard(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Quick Actions: Copy Report & Share to SMS / WhatsApp
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -602,6 +582,7 @@ fun ScanResultCard(
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp)
+                    .bouncyPress()
                     .testTag("copy_report_button"),
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, ext.glassBorder)
@@ -620,6 +601,7 @@ fun ScanResultCard(
                 modifier = Modifier
                     .weight(1.25f)
                     .height(48.dp)
+                    .bouncyPress()
                     .testTag("share_report_button"),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
@@ -644,6 +626,7 @@ fun ScanResultCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(44.dp)
+                    .bouncyPress()
                     .testTag("ask_assistant_about_scan"),
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f))
@@ -708,7 +691,6 @@ fun QuickNumberUpiCard(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Toggle between फोन नंबर and UPI आईडी
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -724,6 +706,7 @@ fun QuickNumberUpiCard(
                     modifier = Modifier
                         .weight(1f)
                         .height(42.dp)
+                        .bouncyPress()
                         .testTag("quick_tab_${tab.name.lowercase()}"),
                     shape = RoundedCornerShape(10.dp),
                     color = if (active) MaterialTheme.colorScheme.primary else Color.Transparent
@@ -772,6 +755,7 @@ fun QuickNumberUpiCard(
                 enabled = !isLoading,
                 modifier = Modifier
                     .height(54.dp)
+                    .bouncyPress()
                     .testTag("quick_check_submit"),
                 shape = RoundedCornerShape(14.dp)
             ) {
@@ -793,7 +777,7 @@ fun QuickNumberUpiCard(
                 onClick = { onQuickSample(true) },
                 shape = RoundedCornerShape(50),
                 color = MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier.testTag("sample_phone_chip")
+                modifier = Modifier.bouncyPress().testTag("sample_phone_chip")
             ) {
                 Text(
                     text = "टेस्ट: +91 7099887766",
@@ -806,7 +790,7 @@ fun QuickNumberUpiCard(
                 onClick = { onQuickSample(false) },
                 shape = RoundedCornerShape(50),
                 color = MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier.testTag("sample_upi_chip")
+                modifier = Modifier.bouncyPress().testTag("sample_upi_chip")
             ) {
                 Text(
                     text = "टेस्ट: cashback@ybl",
@@ -826,7 +810,7 @@ fun SplashOverlay(
 ) {
     LaunchedEffect(visible) {
         if (visible) {
-            delay(500L)
+            delay(480L)
             onTimeout()
         }
     }
@@ -998,7 +982,7 @@ fun EngagingScanAnimationCard(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "AI + Local Rule Verification",
+                        text = "AI + Local Threat Engine",
                         style = MaterialTheme.typography.labelSmall,
                         color = ext.subtleText
                     )
@@ -1079,7 +1063,8 @@ fun AppUpdateBanner(
                     onClick = onDismissClick,
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp),
+                        .height(44.dp)
+                        .bouncyPress(),
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Text("बाद में")
@@ -1090,6 +1075,7 @@ fun AppUpdateBanner(
                 modifier = Modifier
                     .weight(1.3f)
                     .height(44.dp)
+                    .bouncyPress()
                     .testTag("app_update_now_button"),
                 shape = RoundedCornerShape(12.dp)
             ) {
@@ -1100,4 +1086,3 @@ fun AppUpdateBanner(
         }
     }
 }
-

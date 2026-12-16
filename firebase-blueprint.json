@@ -1,0 +1,167 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile and isolated settings stored per Firebase Auth UID",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID matching document ID"
+        },
+        "email": {
+          "type": "string",
+          "description": "Verified Google account email"
+        },
+        "mobileNumber": {
+          "type": "string",
+          "description": "User submitted 10 to 15 digit mobile number"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name shown inside the user dashboard"
+        },
+        "themeId": {
+          "type": "string",
+          "description": "Selected ScamLens theme identifier"
+        },
+        "autoScanOnPaste": {
+          "type": "boolean",
+          "description": "Whether pasted inputs automatically trigger a scan"
+        },
+        "syncedToAdmin": {
+          "type": "boolean",
+          "description": "Whether email and mobile contact details synced to private admin portal"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated via FieldValue.serverTimestamp()"
+        }
+      },
+      "required": [
+        "userId",
+        "email",
+        "mobileNumber",
+        "displayName",
+        "themeId",
+        "autoScanOnPaste",
+        "syncedToAdmin",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ScanRecord": {
+      "title": "ScanRecord",
+      "description": "User-private threat scan report stored under users/{userId}/scans/{scanId}",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID"
+        },
+        "snippet": {
+          "type": "string",
+          "description": "Short preview snippet of the scanned payload"
+        },
+        "fullInput": {
+          "type": "string",
+          "description": "Full text, URL, file metadata, phone, UPI, or QR payload scanned"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["TEXT", "LINK", "FILE", "PHONE", "UPI", "QR"],
+          "description": "Category of the scanned item"
+        },
+        "riskScore": {
+          "type": "integer",
+          "description": "Threat risk score from 0 to 100"
+        },
+        "verdict": {
+          "type": "string",
+          "enum": ["SAFE", "SUSPICIOUS", "HIGH_RISK"],
+          "description": "Risk classification verdict"
+        },
+        "summary": {
+          "type": "string",
+          "description": "Short summary of the threat assessment"
+        },
+        "redFlags": {
+          "type": "array",
+          "description": "Bounded list of detected signals or red flags"
+        },
+        "sourceInsight": {
+          "type": "string",
+          "description": "Technical inspection insight"
+        },
+        "aiAdviceHindi": {
+          "type": "string",
+          "description": "Actionable Hindi guidance"
+        },
+        "safeReplyHindi": {
+          "type": "string",
+          "description": "Suggested safe reply"
+        },
+        "engine": {
+          "type": "string",
+          "enum": ["GEMINI_AI", "CUSTOM_GEMINI", "RULE_FALLBACK"],
+          "description": "Analysis engine used for this scan"
+        },
+        "fallbackReason": {
+          "type": "string",
+          "description": "Optional fallback reason when offline or rate limited"
+        },
+        "timestampMillis": {
+          "type": "integer",
+          "description": "Client ordering epoch milliseconds"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated via FieldValue.serverTimestamp()"
+        }
+      },
+      "required": [
+        "userId",
+        "snippet",
+        "fullInput",
+        "category",
+        "riskScore",
+        "verdict",
+        "summary",
+        "redFlags",
+        "sourceInsight",
+        "aiAdviceHindi",
+        "safeReplyHindi",
+        "engine",
+        "timestampMillis",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Per-user isolated profile and settings document keyed by Firebase Auth UID"
+    },
+    "/users/{userId}/scans/{scanId}": {
+      "schema": {
+        "$ref": "#/entities/ScanRecord"
+      },
+      "description": "Per-user isolated scan history records accessible exclusively by the owning user"
+    }
+  }
+}

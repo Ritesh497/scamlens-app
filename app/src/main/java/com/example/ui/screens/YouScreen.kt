@@ -30,7 +30,6 @@ import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -67,6 +66,7 @@ import com.example.model.AppUpdateConfig
 import com.example.model.VerdictLevel
 import com.example.ui.components.AppUpdateBanner
 import com.example.ui.components.GlassCard
+import com.example.ui.components.bouncyPress
 import com.example.ui.theme.LocalScamLensColors
 import com.example.ui.theme.ScamLensThemeId
 import com.example.viewmodel.ScamLensUiState
@@ -77,11 +77,9 @@ fun YouScreen(
     onUpdateName: (String) -> Unit,
     onSelectTheme: (ScamLensThemeId) -> Unit,
     onToggleAutoScanOnPaste: (Boolean) -> Unit,
-    onTogglePreferRuleMode: (Boolean) -> Unit,
     onClearHistory: () -> Unit,
     onSwitchAccountClick: () -> Unit,
     onRetryAdminSync: () -> Unit,
-    onUpdateAdminUrl: (String) -> Unit,
     onCheckForUpdates: () -> Unit,
     onUpdateNow: (AppUpdateConfig) -> Unit,
     modifier: Modifier = Modifier
@@ -91,7 +89,6 @@ fun YouScreen(
     val activeUser = state.userPrefs.activeUser
 
     var nameDraft by remember(activeUser?.userId) { mutableStateOf(state.userPrefs.userName) }
-    var adminUrlDraft by remember(state.userPrefs.adminApiBaseUrl) { mutableStateOf(state.userPrefs.adminApiBaseUrl) }
     val highRiskCount = remember(state.scanHistory) { state.scanHistory.count { it.verdict == VerdictLevel.HIGH_RISK } }
     val safeCount = remember(state.scanHistory) { state.scanHistory.count { it.verdict == VerdictLevel.SAFE } }
 
@@ -110,7 +107,7 @@ fun YouScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // 1. User Profile, Account Space (users/{userId}) & Switcher Card
+            // 1. User Profile, Account Space (users/{userId}) & Google Switcher Card
             item {
                 GlassCard(accentBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)) {
                     Row(
@@ -149,7 +146,7 @@ fun YouScreen(
                                         color = MaterialTheme.colorScheme.surfaceVariant
                                     ) {
                                         Text(
-                                            text = "users/${activeUser.userId}",
+                                            text = "Private Space",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -171,7 +168,7 @@ fun YouScreen(
                                                 modifier = Modifier.size(12.dp)
                                             )
                                             Text(
-                                                text = if (activeUser.syncedToAdmin) "Admin Synced" else "Pending Sync",
+                                                text = if (activeUser.syncedToAdmin) "Profile Synced" else "Sync Pending",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = if (activeUser.syncedToAdmin) ext.safe else ext.suspicious
                                             )
@@ -193,19 +190,21 @@ fun YouScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(46.dp)
+                                .bouncyPress()
                                 .testTag("switch_account_button"),
                             shape = RoundedCornerShape(14.dp),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
                         ) {
                             Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Switch Account / ID")
+                            Text("Switch Google Account")
                         }
                         if (activeUser != null && !activeUser.syncedToAdmin) {
                             Button(
                                 onClick = onRetryAdminSync,
                                 modifier = Modifier
                                     .height(46.dp)
+                                    .bouncyPress()
                                     .testTag("retry_admin_sync_btn"),
                                 shape = RoundedCornerShape(14.dp)
                             ) {
@@ -240,6 +239,7 @@ fun YouScreen(
                             onClick = { onUpdateName(nameDraft) },
                             modifier = Modifier
                                 .height(54.dp)
+                                .bouncyPress()
                                 .testTag("save_name_button"),
                             shape = RoundedCornerShape(14.dp)
                         ) {
@@ -274,7 +274,7 @@ fun YouScreen(
                 }
             }
 
-            // 2. App Update Control (Controlled from Admin Website)
+            // 2. App Version & User-Triggered Updates
             item {
                 state.availableUpdate?.let { update ->
                     AppUpdateBanner(
@@ -320,6 +320,7 @@ fun YouScreen(
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .height(42.dp)
+                                .bouncyPress()
                                 .testTag("check_updates_button")
                         ) {
                             if (state.isCheckingUpdates) {
@@ -336,65 +337,7 @@ fun YouScreen(
                 }
             }
 
-            // 3. Admin Website Connection
-            item {
-                GlassCard {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Public,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Column {
-                            Text(
-                                text = "Admin Website Connection",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "अपना निजी Admin सर्वर URL सेट या अपडेट करें",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = ext.subtleText
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    OutlinedTextField(
-                        value = adminUrlDraft,
-                        onValueChange = { adminUrlDraft = it },
-                        singleLine = true,
-                        leadingIcon = { Icon(Icons.Rounded.Public, contentDescription = null) },
-                        label = { Text("Admin Website URL") },
-                        placeholder = { Text("https://your-admin-site.com", color = ext.subtleText) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("admin_url_input"),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = ext.glassBorder
-                        )
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedButton(
-                        onClick = { onUpdateAdminUrl(adminUrlDraft) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                            .testTag("save_admin_url_button"),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text("Save Admin URL & Check Updates")
-                    }
-                }
-            }
-
-            // 4. Theme Switcher (5 Themes)
+            // 3. Theme Switcher (5 Themes)
             item {
                 GlassCard {
                     Row(
@@ -436,6 +379,7 @@ fun YouScreen(
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .bouncyPress(0.985f)
                                     .testTag("theme_option_${themeItem.id}")
                             ) {
                                 Row(
@@ -491,7 +435,7 @@ fun YouScreen(
                 }
             }
 
-            // 5. Protection Controls
+            // 4. Protection Controls
             item {
                 GlassCard {
                     Row(
@@ -520,23 +464,14 @@ fun YouScreen(
                         tag = "switch_auto_scan"
                     )
 
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    SettingSwitchRow(
-                        title = "Offline Rule Mode",
-                        subtitle = "केवल लोकल नियम-आधारित इंजन चलाएं (AI बंद)",
-                        checked = state.userPrefs.preferRuleMode,
-                        onCheckedChange = onTogglePreferRuleMode,
-                        tag = "switch_rule_mode"
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
                     OutlinedButton(
                         onClick = onClearHistory,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(46.dp)
+                            .bouncyPress()
                             .testTag("you_clear_history_btn"),
                         shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(1.dp, ext.danger.copy(alpha = 0.5f))
@@ -548,7 +483,7 @@ fun YouScreen(
                 }
             }
 
-            // 6. National Cyber Crime Helpline Card
+            // 5. National Cyber Crime Helpline Card
             item {
                 GlassCard(accentBorderColor = ext.danger.copy(alpha = 0.45f)) {
                     Text(
@@ -577,6 +512,7 @@ fun YouScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
+                            .bouncyPress()
                             .testTag("call_1930_button")
                     ) {
                         Icon(Icons.Rounded.Call, contentDescription = null)
@@ -584,6 +520,11 @@ fun YouScreen(
                         Text("1930 Cyber Helpline पर कॉल करें", fontWeight = FontWeight.Bold)
                     }
                 }
+            }
+
+            item {
+                Spacer(modifier = Modifier.height(4.dp))
+                RiteshTechnologyBioFooter()
             }
 
             item { Spacer(modifier = Modifier.height(16.dp)) }

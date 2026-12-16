@@ -77,6 +77,7 @@ import com.example.ui.components.EngagingScanAnimationCard
 import com.example.ui.components.GlassCard
 import com.example.ui.components.QuickNumberUpiCard
 import com.example.ui.components.ScanResultCard
+import com.example.ui.components.bouncyPress
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalScamLensColors
 import com.example.viewmodel.ScamLensUiState
@@ -276,6 +277,7 @@ fun ScanScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(44.dp)
+                                .bouncyPress()
                                 .testTag("pick_file_metadata_button"),
                             shape = RoundedCornerShape(12.dp)
                         ) {
@@ -294,6 +296,7 @@ fun ScanScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp)
+                            .bouncyPress()
                             .testTag("check_scam_button"),
                         shape = RoundedCornerShape(16.dp)
                     ) {
@@ -327,6 +330,7 @@ fun ScanScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
+                                .bouncyPress()
                                 .testTag("paste_and_scan_button"),
                             shape = RoundedCornerShape(14.dp),
                             border = BorderStroke(1.dp, ext.glassBorder)
@@ -341,6 +345,7 @@ fun ScanScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
+                                .bouncyPress()
                                 .testTag("open_qr_scan_button"),
                             shape = RoundedCornerShape(14.dp),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f))
@@ -548,7 +553,7 @@ private fun SampleChip(
         shape = RoundedCornerShape(50),
         color = accentColor.copy(alpha = 0.14f),
         border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f)),
-        modifier = Modifier.testTag(tag)
+        modifier = Modifier.bouncyPress().testTag(tag)
     ) {
         Text(
             text = label,

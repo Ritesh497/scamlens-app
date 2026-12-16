@@ -56,6 +56,7 @@ function createApp(options = {}) {
   const sessions = new Map(); // token -> { expiresAt }
   const loginAttempts = new Map(); // ip -> { count, resetAt }
   const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+  const startedAt = Date.now();
 
   function ensureStore() {
     if (!fs.existsSync(storeDir)) {
@@ -277,7 +278,22 @@ function createApp(options = {}) {
       const method = (req.method || 'GET').toUpperCase();
 
       if (method === 'GET' && pathname === '/api/health') {
-        sendJson(res, 200, { ok: true, service: 'scamlens-admin-portal' });
+        const store = readStore();
+        const latestSync = store.users.reduce((latest, u) => {
+          const ts = String(u.lastLoginAt || '');
+          return ts > latest ? ts : latest;
+        }, '');
+        sendJson(res, 200, {
+          ok: true,
+          service: 'scamlens-admin-portal',
+          status: 'RUNNING',
+          uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
+          startedAt: new Date(startedAt).toISOString(),
+          syncedUsersCount: store.users.length,
+          lastSyncAt: latestSync || null,
+          latestVersionCode: store.appConfig.latestVersionCode,
+          latestVersionName: store.appConfig.latestVersionName
+        });
         return;
       }
 
@@ -329,7 +345,46 @@ function createApp(options = {}) {
           });
         }
         writeStore(store);
-        sendJson(res, 200, { ok: true, syncedAt: now });
+        sendJson(res, 200, {
+          ok: true,
+          syncedAt: now,
+          welcomeMessage: 'आपने ScamLens में साइन इन किया है। आपकी डिजिटल सुरक्षा के लिए धन्यवाद! — by Ritesh Technology'
+        });
+        return;
+      }
+
+      // 1b. Lookup linked Email ID by exact normalized mobile number (never lists other users)
+      if (method === 'POST' && pathname === '/api/users/lookup-email-by-mobile') {
+        const expectedIngest = getEnvIngestKey();
+        if (expectedIngest) {
+          const provided = String(req.headers['x-app-ingest-key'] || '').trim();
+          if (!timingSafeEqualStr(provided, expectedIngest)) {
+            sendJson(res, 401, { error: 'Invalid app ingest key' });
+            return;
+          }
+        }
+
+        const body = await readJsonBody(req);
+        const mobile = normalizeMobile(body.mobile);
+        if (!mobile) {
+          sendJson(res, 400, { error: 'Valid 10 to 15 digit mobile number is required' });
+          return;
+        }
+
+        const targetDigits = mobile.replace(/\D/g, '');
+        const targetTail10 = targetDigits.slice(-10);
+        const store = readStore();
+        const matches = store.users.filter((u) => {
+          const uDigits = String(u.mobile || '').replace(/\D/g, '');
+          if (!uDigits) return false;
+          return uDigits === targetDigits || (targetTail10.length === 10 && uDigits.slice(-10) === targetTail10);
+        });
+        matches.sort((a, b) => String(b.lastLoginAt || '').localeCompare(String(a.lastLoginAt || '')));
+        const matched = matches[0];
+        sendJson(res, 200, {
+          found: Boolean(matched && matched.email),
+          email: matched ? matched.email : null
+        });
         return;
       }
 

@@ -200,6 +200,22 @@
     </section>
 
     <main id="dashboard-section" class="hidden">
+      <section class="card" style="margin-bottom: 20px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;">
+          <div>
+            <h2 style="margin-bottom: 2px;">App &amp; Backend Live Health</h2>
+            <p class="subtitle" style="margin-bottom: 0;">Real-time server status, contact sync telemetry, and active release version.</p>
+          </div>
+          <span class="pill" id="health-status-pill">● RUNNING</span>
+        </div>
+        <div class="stats-bar" style="margin-bottom: 0;">
+          <div class="stat-chip"><strong id="health-uptime">0s</strong> Server Uptime</div>
+          <div class="stat-chip"><strong id="health-synced-users">0</strong> Synced Accounts</div>
+          <div class="stat-chip">Last Sync: <span id="health-last-sync">—</span></div>
+          <div class="stat-chip">Active Release: <strong id="health-app-version">v1.0 (1)</strong></div>
+        </div>
+      </section>
+
       <div class="grid">
         <section class="card">
           <h2>Synced App Users (Email + Mobile Only)</h2>
@@ -416,10 +432,37 @@
         }
       }
 
+      async function loadHealthStatus() {
+        try {
+          const health = await apiFetch('/api/health');
+          const uptimeEl = document.getElementById('health-uptime');
+          const countEl = document.getElementById('health-synced-users');
+          const lastSyncEl = document.getElementById('health-last-sync');
+          const versionEl = document.getElementById('health-app-version');
+          const pillEl = document.getElementById('health-status-pill');
+
+          if (pillEl) pillEl.textContent = '● ' + (health.status || 'RUNNING');
+          if (uptimeEl) uptimeEl.textContent = String(health.uptimeSeconds || 0) + 's';
+          if (countEl) countEl.textContent = String(health.syncedUsersCount || 0);
+          if (lastSyncEl) {
+            lastSyncEl.textContent = health.lastSyncAt
+              ? new Date(health.lastSyncAt).toLocaleString()
+              : 'No logins yet';
+          }
+          if (versionEl) {
+            versionEl.textContent = 'v' + (health.latestVersionName || '1.0') + ' (' + (health.latestVersionCode || 1) + ')';
+          }
+        } catch (_) {
+          const pillEl = document.getElementById('health-status-pill');
+          if (pillEl) pillEl.textContent = '● CHECKING';
+        }
+      }
+
       function enterDashboard() {
         authSection.classList.add('hidden');
         dashboardSection.classList.remove('hidden');
         logoutBtn.classList.remove('hidden');
+        loadHealthStatus();
         loadUsers();
         loadAppConfig();
       }
@@ -454,7 +497,10 @@
         loadAuthStatus();
       });
 
-      document.getElementById('refresh-users-btn').addEventListener('click', loadUsers);
+      document.getElementById('refresh-users-btn').addEventListener('click', () => {
+        loadHealthStatus();
+        loadUsers();
+      });
       searchInput.addEventListener('input', renderUsers);
 
       document.getElementById('export-csv-btn').addEventListener('click', () => {
@@ -489,6 +535,7 @@
             body: JSON.stringify(payload)
           });
           showMessage(configStatusMsg, 'App Update config saved! Users with older versions will now see the Update prompt.', false);
+          loadHealthStatus();
         } catch (err) {
           showMessage(configStatusMsg, err.message, true);
         }

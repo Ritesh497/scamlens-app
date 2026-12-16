@@ -7,7 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [ScanRecordEntity::class], version = 2, exportSchema = false)
+@Database(entities = [ScanRecordEntity::class], version = 3, exportSchema = false)
 abstract class ScamLensDatabase : RoomDatabase() {
     abstract fun scanDao(): ScanDao
 
@@ -23,6 +23,14 @@ abstract class ScamLensDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE scan_records ADD COLUMN cloudDocId TEXT NOT NULL DEFAULT ''"
+                )
+            }
+        }
+
         fun getInstance(context: Context): ScamLensDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -30,7 +38,7 @@ abstract class ScamLensDatabase : RoomDatabase() {
                     ScamLensDatabase::class.java,
                     "scamlens_db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

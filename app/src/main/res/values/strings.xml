@@ -4,8 +4,6 @@
     <string name="nav_home">Home</string>
     <string name="nav_scan">Scan</string>
     <string name="nav_you">You</string>
-    <string name="badge_ai_on">AI ON</string>
-    <string name="badge_rule_mode">RULE MODE</string>
     <string name="assistant_prompt_title">Talk to your assistant</string>
     <string name="scanner_placeholder">Paste a suspicious SMS, email or message...</string>
     <string name="link_placeholder">https://suspicious-link.xyz/verify-kyc</string>

@@ -37,8 +37,8 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 private const val TAG = "GeminiThreatService"
-private const val PRIMARY_TIMEOUT_MS = 7_500L
-private const val FALLBACK_TIMEOUT_MS = 6_000L
+private const val PRIMARY_TIMEOUT_MS = 25_000L
+private const val FALLBACK_TIMEOUT_MS = 35_000L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -64,10 +64,10 @@ data class AiChatOutcome(
 class GeminiThreatService(private val appContext: Context? = null) {
 
     private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .writeTimeout(5, TimeUnit.SECONDS)
-        .callTimeout(10, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(30, TimeUnit.SECONDS)
         .build()
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
@@ -100,7 +100,8 @@ class GeminiThreatService(private val appContext: Context? = null) {
     )
 
     private val scannerSystemPrompt =
-        "You are ScamLens Threat Intelligence, an expert Indian & global cybersecurity analyst. " +
+        "You are ScamLens Threat Intelligence, created by Ritesh Technology (developer: Ritesh). " +
+            "You are an expert Indian & global cybersecurity analyst. " +
             "Analyze SMS, WhatsApp messages, emails, URLs, filenames, phone numbers, UPI IDs, and QR payloads for phishing, KYC fraud, digital arrest scams, lottery traps, malware APKs, and UPI collect scams. " +
             "Score 0-33 for safe/legitimate content, 34-62 for suspicious/unverified content, and 63-100 for high-risk scams. " +
             "Write aiAdviceHindi and summary in clear, everyday Hindi (Devanagari) so Indian families can understand easily."
@@ -135,9 +136,10 @@ class GeminiThreatService(private val appContext: Context? = null) {
     }
 
     private val chatSystemPrompt =
-        "You are ScamLens Assistant, a strict Indian cybersecurity guardian. " +
+        "You are ScamLens Assistant, built by Ritesh Technology and developer Ritesh. " +
             "You ONLY answer questions about SMS, links/URLs, phone numbers, UPI IDs, QR codes, files/APKs, phishing, digital arrest, and cyber-safety. " +
-            "If the user asks anything unrelated (general knowledge, coding, math, recipes, weather, stories, sports), reply ONLY with: \"Yeh sawal aap kisi aur AI se pooch sakte hain.\" " +
+            "If asked who made/created/developed you, answer clearly that you were built by Ritesh Technology and your developer is Ritesh. " +
+            "If the user asks anything unrelated to scams or cyber-safety (general knowledge, coding, math, recipes, weather, stories, sports), reply ONLY with: \"${ScamScopeGuard.OUT_OF_SCOPE_MESSAGE}\" " +
             "Respond in clear, simple Hindi and Hinglish mix. Always remind users: never share OTP/UPI PIN, and for cyber fraud call 1930 or report at cybercrime.gov.in."
 
     private val chatSystemInstruction = content {
@@ -206,7 +208,6 @@ class GeminiThreatService(private val appContext: Context? = null) {
     suspend fun analyzeThreat(
         input: String,
         category: ScanCategory,
-        preferRuleMode: Boolean = false,
         customApiKey: String = ""
     ): ScanResult {
         val trimmed = input.trim()
@@ -223,20 +224,26 @@ class GeminiThreatService(private val appContext: Context? = null) {
                 riskScore = 0,
                 verdict = VerdictLevel.SAFE,
                 summary = scopeDecision.message,
-                redFlags = listOf("Out-of-scope query blocked locally — Gemini API not called"),
+                redFlags = listOf(
+                    if (scopeDecision.isOutOfScope) "Out-of-scope query blocked locally — Gemini API not called"
+                    else "Verified local response"
+                ),
                 sourceInsight = "Local Scope Guard",
                 aiAdviceHindi = scopeDecision.message,
                 safeReplyHindi = scopeDecision.message,
                 engine = AnalysisEngine.RULE_FALLBACK,
-                fallbackReason = "Out-of-scope input"
+                fallbackReason = if (scopeDecision.isOutOfScope) "Out-of-scope input" else null
             )
         }
 
-        // 2. Instant local rule fallback when offline or Rule Mode active (prevents hang)
-        if (preferRuleMode || !isNetworkConnected()) {
-            val reason = if (preferRuleMode) "Rule Mode selected" else "Offline — instant Rule Engine active"
+        // 2. Instant local rule fallback only when offline
+        if (!isNetworkConnected()) {
             return withContext(Dispatchers.Default) {
-                HeuristicScamAnalyzer.analyze(trimmed, category, fallbackReason = reason)
+                HeuristicScamAnalyzer.analyze(
+                    trimmed,
+                    category,
+                    fallbackReason = "Offline — instant local verification"
+                )
             }
         }
 
@@ -248,19 +255,12 @@ class GeminiThreatService(private val appContext: Context? = null) {
             appendLine("Return the JSON threat intelligence assessment.")
         }
 
-        // Build-level/secrets custom Gemini key if configured
+        // Build-level/secrets custom Gemini key if explicitly configured
         val cleanCustomKey = customApiKey.trim()
         if (cleanCustomKey.isNotEmpty()) {
             val customResult = analyzeWithCustomKey(cleanCustomKey, prompt, trimmed, category)
             if (customResult != null) {
                 return customResult
-            }
-            return withContext(Dispatchers.Default) {
-                HeuristicScamAnalyzer.analyze(
-                    trimmed,
-                    category,
-                    fallbackReason = "AI unreachable — instant Rule Engine active"
-                )
             }
         }
 
@@ -285,7 +285,7 @@ class GeminiThreatService(private val appContext: Context? = null) {
                     HeuristicScamAnalyzer.analyze(
                         trimmed,
                         category,
-                        fallbackReason = "Empty AI response — Rule Engine fallback active"
+                        fallbackReason = "Empty AI response — local fallback active"
                     )
                 }
             }
@@ -297,7 +297,7 @@ class GeminiThreatService(private val appContext: Context? = null) {
                 HeuristicScamAnalyzer.analyze(
                     trimmed,
                     category,
-                    fallbackReason = "Slow network — instant Rule Engine active"
+                    fallbackReason = "Slow network — instant local fallback active"
                 )
             }
         } catch (e: CancellationException) {
@@ -308,7 +308,7 @@ class GeminiThreatService(private val appContext: Context? = null) {
                 HeuristicScamAnalyzer.analyze(
                     trimmed,
                     category,
-                    fallbackReason = "AI unavailable — instant Rule Engine active"
+                    fallbackReason = "AI temporarily unavailable (${e.javaClass.simpleName})"
                 )
             }
         }
@@ -457,12 +457,11 @@ class GeminiThreatService(private val appContext: Context? = null) {
     suspend fun streamAssistantReply(
         historyMessages: List<ChatMessage>,
         userMessage: String,
-        preferRuleMode: Boolean = false,
         customApiKey: String = "",
         activeScanContext: ScanResult? = null,
         onChunk: (String) -> Unit
     ): AiChatOutcome {
-        // 1. Strict local Scope Guard BEFORE any Gemini API call
+        // 1. Strict local Scope Guard & Creator check BEFORE any Gemini API call
         val scopeDecision = withContext(Dispatchers.Default) {
             ScamScopeGuard.evaluateAssistantInput(userMessage, activeScanContext)
         }
@@ -475,8 +474,8 @@ class GeminiThreatService(private val appContext: Context? = null) {
             )
         }
 
-        // 2. Instant local fallback when Rule Mode or Offline (no wait / no hang)
-        if (preferRuleMode || !isNetworkConnected()) {
+        // 2. Instant local fallback only when device has no internet
+        if (!isNetworkConnected()) {
             val fallback = withContext(Dispatchers.Default) {
                 HeuristicScamAnalyzer.assistantFallbackReply(userMessage, activeScanContext)
             }
@@ -484,7 +483,7 @@ class GeminiThreatService(private val appContext: Context? = null) {
             return AiChatOutcome(
                 text = fallback,
                 usedRuleFallback = true,
-                errorNote = if (!preferRuleMode) "Offline — instant Rule Engine" else null
+                errorNote = "Offline — instant local guidance"
             )
         }
 
@@ -494,7 +493,7 @@ class GeminiThreatService(private val appContext: Context? = null) {
                 appendLine("You MUST ONLY answer regarding the scam/safety analysis of this scanned ${activeScanContext.category.badgeLabel.uppercase()}:")
                 appendLine("Input: ${activeScanContext.fullInput.take(300)}")
                 appendLine("Verdict: ${activeScanContext.verdict.label} (Risk ${activeScanContext.riskScore}/100)")
-                appendLine("If the user asks anything unrelated to this scanned item's cyber safety, reply ONLY with: \"Yeh sawal aap kisi aur AI se pooch sakte hain.\"")
+                appendLine("If the user asks anything unrelated to this scanned item's cyber safety, reply ONLY with: \"${ScamScopeGuard.OUT_OF_SCOPE_MESSAGE}\"")
                 appendLine()
                 append("User question: ")
                 append(userMessage)
@@ -510,15 +509,6 @@ class GeminiThreatService(private val appContext: Context? = null) {
                 onChunk(customReply)
                 return AiChatOutcome(text = customReply, usedRuleFallback = false)
             }
-            val fallback = withContext(Dispatchers.Default) {
-                HeuristicScamAnalyzer.assistantFallbackReply(userMessage, activeScanContext)
-            }
-            onChunk(fallback)
-            return AiChatOutcome(
-                text = fallback,
-                usedRuleFallback = true,
-                errorNote = "Rule Mode fallback"
-            )
         }
 
         val chatHistory: List<Content> = historyMessages
@@ -568,7 +558,7 @@ class GeminiThreatService(private val appContext: Context? = null) {
             AiChatOutcome(
                 text = fallback,
                 usedRuleFallback = true,
-                errorNote = "Slow network — instant Rule Mode guidance"
+                errorNote = "Slow network — local guidance shown"
             )
         } catch (e: CancellationException) {
             throw e
@@ -621,7 +611,10 @@ class GeminiThreatService(private val appContext: Context? = null) {
                 .build()
 
             httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@withContext null
+                if (!response.isSuccessful) {
+                    Log.w(TAG, "Custom Gemini chat HTTP ${response.code}")
+                    return@withContext null
+                }
                 val root = JSONObject(response.body?.string().orEmpty())
                 root.optJSONArray("candidates")
                     ?.optJSONObject(0)

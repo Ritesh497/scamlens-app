@@ -93,6 +93,39 @@ test('admin claim, login, email+mobile-only sync, and app update control', async
     assert.equal(cfgJson.latestVersionCode, 2);
     assert.equal(cfgJson.latestVersionName, '1.1.0');
     assert.equal(cfgJson.updateUrl, 'https://example.com/download/v1.1.0');
+
+    // 8. Verify live health endpoint reports running status & aggregate metrics without PII
+    const healthRes = await fetch(`${baseUrl}/api/health`);
+    assert.equal(healthRes.status, 200);
+    const healthJson = await healthRes.json();
+    assert.equal(healthJson.ok, true);
+    assert.equal(healthJson.status, 'RUNNING');
+    assert.equal(healthJson.syncedUsersCount, 1);
+    assert.equal(healthJson.latestVersionCode, 2);
+    assert.equal(healthJson.latestVersionName, '1.1.0');
+    assert.ok(typeof healthJson.lastSyncAt === 'string');
+    assert.equal(healthJson.users, undefined);
+
+    // 9. Lookup linked email by mobile number (handles +91 vs 10-digit formatting)
+    const lookupHitRes = await fetch(`${baseUrl}/api/users/lookup-email-by-mobile`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mobile: '9876543210' })
+    });
+    assert.equal(lookupHitRes.status, 200);
+    const lookupHitJson = await lookupHitRes.json();
+    assert.equal(lookupHitJson.found, true);
+    assert.equal(lookupHitJson.email, 'alice@example.com');
+
+    const lookupMissRes = await fetch(`${baseUrl}/api/users/lookup-email-by-mobile`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mobile: '+91 9000000000' })
+    });
+    assert.equal(lookupMissRes.status, 200);
+    const lookupMissJson = await lookupMissRes.json();
+    assert.equal(lookupMissJson.found, false);
+    assert.equal(lookupMissJson.email, null);
   } finally {
     await close();
   }
