@@ -12,8 +12,19 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -34,8 +45,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -67,7 +76,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -100,19 +109,25 @@ import com.example.data.remote.FirestoreUserRepository
 import com.example.model.AppUpdateConfig
 import com.example.network.AdminBackendClient
 import com.example.notifications.WelcomeMessageNotifier
+import com.example.ui.components.AppleEaseOutCubic
+import com.example.ui.components.FirstTimeBlackGreenOnboardingOverlay
 import com.example.ui.components.GlassCard
 import com.example.ui.components.ScamLensHeaderBar
+import com.example.ui.components.SmsAlertConsentOverlay
 import com.example.ui.components.SplashOverlay
+import com.example.ui.components.WelcomeBackOverlay
 import com.example.ui.components.bouncyPress
 import com.example.ui.modals.AssistantDrawerModal
+import com.example.ui.modals.MenuSheetModal
 import com.example.ui.modals.QrScannerModal
 import com.example.ui.modals.ScanDetailModal
-import com.example.ui.screens.EmailLinkOnboardingScreen
+import com.example.ui.modals.ShareAppSheet
 import com.example.ui.screens.GoogleAuthScreen
 import com.example.ui.screens.HomeScreen
-import com.example.ui.screens.MobileOnboardingScreen
+import com.example.ui.screens.OnboardingFlowScreen
 import com.example.ui.screens.ScanScreen
 import com.example.ui.screens.YouScreen
+import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalScamLensColors
 import com.example.ui.theme.ScamLensTheme
 import com.example.viewmodel.ScamLensUiState
@@ -120,20 +135,22 @@ import com.example.viewmodel.ScamLensViewModel
 import com.example.viewmodel.WelcomeDispatchReceipt
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
-import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private data class BottomNavTab(
-    val title: String,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector,
     val testTag: String
 )
 
 private val ScamLensTabs = listOf(
-    BottomNavTab("Home", Icons.Rounded.Home, Icons.Outlined.Home, "nav_tab_home"),
-    BottomNavTab("Scan", Icons.Rounded.Radar, Icons.Outlined.Radar, "nav_tab_scan"),
-    BottomNavTab("You", Icons.Rounded.Person, Icons.Outlined.Person, "nav_tab_you")
+    BottomNavTab(Icons.Rounded.Home, Icons.Outlined.Home, "nav_tab_home"),
+    BottomNavTab(Icons.Rounded.Radar, Icons.Outlined.Radar, "nav_tab_scan"),
+    BottomNavTab(Icons.Rounded.Person, Icons.Outlined.Person, "nav_tab_you")
 )
 
 class MainActivity : ComponentActivity() {
@@ -160,39 +177,101 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private data class ActiveAuthIdentity(
+    val uid: String,
+    val email: String,
+    val phone: String,
+    val displayName: String
+)
+
 @Composable
 private fun ScamLensAuthRoot() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val prefsRepo = remember(context) { UserPreferencesRepository(context.applicationContext) }
 
-    val authState by remember { Firebase.auth.authStateFlow() }
+    val firebaseUser by remember { Firebase.auth.authStateFlow() }
         .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+    val mobileSession by remember(prefsRepo) { prefsRepo.observeActiveMobileSession() }
+        .collectAsStateWithLifecycle(initialValue = null)
 
     var showSplash by remember { mutableStateOf(true) }
+    var isSessionBootstrapping by remember { mutableStateOf(true) }
+    var hasAttemptedAutoSignIn by remember { mutableStateOf(false) }
     var hasSignedOutManually by remember { mutableStateOf(false) }
     var prefilledMobileDraft by remember { mutableStateOf("") }
 
+    var hasRestoredMobileAtBoot by remember { mutableStateOf(false) }
+
     LaunchedEffect(Unit) {
-        if (authState == null && !hasSignedOutManually) {
-            attemptAutoSignIn(
-                context = context,
-                credentialManager = credentialManager,
-                scope = scope,
-                onAuthSuccess = { hasSignedOutManually = false },
-                onUnauthenticated = {}
-            )
+        val restored = withContext(Dispatchers.IO) {
+            prefsRepo.observeActiveMobileSession().first()
+        }
+        hasRestoredMobileAtBoot = restored != null
+        isSessionBootstrapping = false
+    }
+
+    LaunchedEffect(showSplash, isSessionBootstrapping) {
+        if (!showSplash && !isSessionBootstrapping && !hasAttemptedAutoSignIn) {
+            hasAttemptedAutoSignIn = true
+            // Wait for the post-splash frame to commit before invoking CredentialManager IPC.
+            withFrameNanos { }
+            if (Firebase.auth.currentUser == null && !hasRestoredMobileAtBoot && mobileSession == null && !hasSignedOutManually) {
+                attemptAutoSignIn(
+                    context = context,
+                    credentialManager = credentialManager,
+                    scope = scope,
+                    onAuthSuccess = { hasSignedOutManually = false },
+                    onUnauthenticated = {}
+                )
+            }
         }
     }
 
-    val currentUser = authState
-    if (currentUser == null) {
+    val activeIdentity = remember(firebaseUser, mobileSession) {
+        when {
+            firebaseUser != null -> ActiveAuthIdentity(
+                uid = firebaseUser!!.uid,
+                email = firebaseUser!!.email.orEmpty(),
+                phone = firebaseUser!!.phoneNumber.orEmpty(),
+                displayName = firebaseUser!!.displayName.orEmpty()
+            )
+            mobileSession != null -> ActiveAuthIdentity(
+                uid = mobileSession!!.userId,
+                email = mobileSession!!.optionalEmail,
+                phone = mobileSession!!.phoneNumber,
+                displayName = mobileSession!!.displayName
+            )
+            else -> null
+        }
+    }
+
+    if (activeIdentity == null) {
         ScamLensTheme {
             Box(modifier = Modifier.fillMaxSize()) {
-                GoogleAuthScreen(
-                    onAuthSuccess = { hasSignedOutManually = false },
-                    onPreserveMobileDraft = { prefilledMobileDraft = it }
-                )
+                if (isSessionBootstrapping) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                    }
+                } else {
+                    GoogleAuthScreen(
+                        onAuthSuccess = { hasSignedOutManually = false },
+                        onMobileSessionSignedIn = { normalizedPhone ->
+                            scope.launch {
+                                prefsRepo.saveActiveMobileSession(normalizedPhone)
+                                hasSignedOutManually = false
+                            }
+                        },
+                        onPreserveMobileDraft = { prefilledMobileDraft = it },
+                        credentialManager = credentialManager
+                    )
+                }
                 SplashOverlay(
                     visible = showSplash,
                     onTimeout = { showSplash = false }
@@ -200,20 +279,20 @@ private fun ScamLensAuthRoot() {
             }
         }
     } else {
-        key(currentUser.uid) {
+        key(activeIdentity.uid) {
             val viewModel: ScamLensViewModel = viewModel(
-                key = currentUser.uid,
+                key = activeIdentity.uid,
                 factory = viewModelFactory {
                     initializer {
                         val app = checkNotNull(this[APPLICATION_KEY])
                         val db = ScamLensDatabase.getInstance(app)
                         ScamLensViewModel(
-                            currentUserId = currentUser.uid,
-                            verifiedEmail = currentUser.email.orEmpty(),
-                            verifiedDisplayName = currentUser.displayName.orEmpty(),
-                            verifiedPhone = currentUser.phoneNumber.orEmpty(),
+                            currentUserId = activeIdentity.uid,
+                            verifiedEmail = activeIdentity.email,
+                            verifiedDisplayName = activeIdentity.displayName,
+                            verifiedPhone = activeIdentity.phone,
                             historyRepo = ScanHistoryRepository(db.scanDao(), app.applicationContext),
-                            prefsRepo = UserPreferencesRepository(app.applicationContext),
+                            prefsRepo = prefsRepo,
                             firestoreRepo = FirestoreUserRepository(app.applicationContext),
                             aiService = GeminiThreatService(app.applicationContext),
                             adminClient = AdminBackendClient()
@@ -227,11 +306,17 @@ private fun ScamLensAuthRoot() {
                 hasSignedOutManually = true
                 prefilledMobileDraft = ""
                 scope.launch {
+                    prefsRepo.clearActiveMobileSession()
                     signOutGoogleSession(credentialManager)
                 }
             }
 
-            ScamLensTheme(themeId = state.userPrefs.themeId) {
+            ScamLensTheme(
+                themeId = state.userPrefs.themeId,
+                accessibilityFontScale = state.userPrefs.accessibility.fontScaleMultiplier,
+                highContrastBorders = state.userPrefs.accessibility.highContrastBorders,
+                appLanguage = state.userPrefs.appLanguage
+            ) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     when {
                         !state.isProfileReady -> {
@@ -245,26 +330,18 @@ private fun ScamLensAuthRoot() {
                             }
                         }
 
-                        state.needsMobileOnboarding -> {
-                            MobileOnboardingScreen(
-                                verifiedEmail = currentUser.email.orEmpty(),
-                                defaultDisplayName = state.userPrefs.userName,
-                                initialMobile = prefilledMobileDraft,
+                        state.onboardingRotationConfig != null -> {
+                            val config = state.onboardingRotationConfig!!
+                            val mergedConfig = if (config.initialMobile.isBlank() && prefilledMobileDraft.isNotBlank()) {
+                                config.copy(initialMobile = prefilledMobileDraft)
+                            } else {
+                                config
+                            }
+                            OnboardingFlowScreen(
+                                config = mergedConfig,
                                 isSubmitting = state.isOnboardingSubmitting,
-                                errorMessage = state.onboardingError,
-                                onSubmitMobile = viewModel::submitMobileOnboarding,
-                                onSwitchGoogleAccount = triggerAccountSwitch,
-                                onClearError = viewModel::clearOnboardingError
-                            )
-                        }
-
-                        state.needsEmailOnboarding -> {
-                            EmailLinkOnboardingScreen(
-                                verifiedPhone = currentUser.phoneNumber.orEmpty(),
-                                defaultDisplayName = state.userPrefs.userName,
-                                isSubmitting = state.isOnboardingSubmitting,
-                                errorMessage = state.onboardingError,
-                                onSubmitEmail = viewModel::submitEmailOnboarding,
+                                externalError = state.onboardingError,
+                                onCompleteRotation = viewModel::completeOnboardingRotation,
                                 onSwitchAccount = triggerAccountSwitch,
                                 onClearError = viewModel::clearOnboardingError
                             )
@@ -274,6 +351,11 @@ private fun ScamLensAuthRoot() {
                             ScamLensRootApp(
                                 viewModel = viewModel,
                                 state = state,
+                                isSplashVisible = showSplash,
+                                onReplayIntro = {
+                                    showSplash = true
+                                    viewModel.replayIntro()
+                                },
                                 onSwitchGoogleAccount = triggerAccountSwitch
                             )
                         }
@@ -293,48 +375,35 @@ private fun ScamLensAuthRoot() {
 private fun ScamLensRootApp(
     viewModel: ScamLensViewModel,
     state: ScamLensUiState,
+    isSplashVisible: Boolean,
+    onReplayIntro: () -> Unit,
     onSwitchGoogleAccount: () -> Unit
 ) {
     val ext = LocalScamLensColors.current
+    val strings = LocalAppStrings.current
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val tabLabels = listOf(strings.tabHome, strings.tabScan, strings.tabYou)
 
-    val pagerState = rememberPagerState(initialPage = state.activeTab) { ScamLensTabs.size }
+    val isIntroBlocking = isSplashVisible ||
+        state.onboardingRotationConfig != null ||
+        state.showFirstTimeOnboarding ||
+        state.showSmsConsentPrompt
 
-    LaunchedEffect(state.activeTab) {
-        if (pagerState.currentPage != state.activeTab) {
-            pagerState.animateScrollToPage(
-                page = state.activeTab,
-                animationSpec = spring(
-                    dampingRatio = 0.86f,
-                    stiffness = Spring.StiffnessMediumLow
-                )
-            )
-        }
-    }
-
-    LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.settledPage }
-            .distinctUntilChanged()
-            .collect { settled ->
-                if (state.activeTab != settled) {
-                    viewModel.selectTab(settled)
-                }
+    LaunchedEffect(state.statusBannerMessage, isIntroBlocking) {
+        if (!isIntroBlocking) {
+            state.statusBannerMessage?.let { msg ->
+                snackbarHostState.showSnackbar(msg)
+                viewModel.clearBanner()
             }
-    }
-
-    LaunchedEffect(state.statusBannerMessage) {
-        state.statusBannerMessage?.let { msg ->
-            snackbarHostState.showSnackbar(msg)
-            viewModel.clearBanner()
         }
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) {
+        if (granted && !isIntroBlocking) {
             state.welcomeDispatchReceipt?.let { receipt ->
                 WelcomeMessageNotifier.showWelcomeNotification(
                     context = context,
@@ -345,7 +414,8 @@ private fun ScamLensRootApp(
         }
     }
 
-    LaunchedEffect(state.welcomeDispatchReceipt?.recipientTarget) {
+    LaunchedEffect(state.welcomeDispatchReceipt?.recipientTarget, isIntroBlocking) {
+        if (isIntroBlocking) return@LaunchedEffect
         val receipt = state.welcomeDispatchReceipt ?: return@LaunchedEffect
         if (WelcomeMessageNotifier.canPostSystemNotification(context)) {
             WelcomeMessageNotifier.showWelcomeNotification(
@@ -358,7 +428,34 @@ private fun ScamLensRootApp(
         }
     }
 
-    BackHandler(enabled = state.activeTab != 0) {
+    LaunchedEffect(state.latestVerdictNotification?.id, isIntroBlocking) {
+        if (isIntroBlocking) return@LaunchedEffect
+        val ntf = state.latestVerdictNotification ?: return@LaunchedEffect
+        if (WelcomeMessageNotifier.canPostSystemNotification(context)) {
+            WelcomeMessageNotifier.showScanVerdictNotification(
+                context = context,
+                recipientTarget = ntf.targetContact,
+                categoryLabel = ntf.categoryLabel,
+                verdictLabel = ntf.verdictLabel,
+                riskScore = ntf.riskScore,
+                summary = ntf.summary
+            )
+        }
+        viewModel.clearLatestVerdictNotification()
+    }
+
+    var tabStatusMicroLabel by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(state.activeTab, state.userPrefs.appLanguage) {
+        tabStatusMicroLabel = when (state.activeTab) {
+            1 -> strings.statusScanOk
+            0 -> strings.statusHomeOk
+            else -> strings.statusYouOk
+        }
+        delay(1250L)
+        tabStatusMicroLabel = null
+    }
+
+    BackHandler(enabled = state.activeTab != 0 && !state.isMenuOpen && !state.isShareSheetOpen) {
         viewModel.selectTab(0)
     }
 
@@ -385,18 +482,22 @@ private fun ScamLensRootApp(
         }
     }
 
+    val rootBgColor = MaterialTheme.colorScheme.background
+    val rootSurfaceColor = MaterialTheme.colorScheme.surface
+    val rootBgGradient = remember(rootBgColor, rootSurfaceColor) {
+        Brush.verticalGradient(
+            listOf(
+                rootBgColor,
+                rootBgColor,
+                rootSurfaceColor.copy(alpha = 0.6f)
+            )
+        )
+    }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        MaterialTheme.colorScheme.background,
-                        MaterialTheme.colorScheme.background,
-                        MaterialTheme.colorScheme.surface.copy(alpha = 0.6f)
-                    )
-                )
-            )
+            .background(rootBgGradient)
     ) {
         val useNavRail = maxWidth >= 600.dp
 
@@ -412,17 +513,36 @@ private fun ScamLensRootApp(
                         windowInsets = WindowInsets.navigationBars
                     ) {
                         ScamLensTabs.forEachIndexed { index, tab ->
-                            val selected = pagerState.currentPage == index
+                            val selected = state.activeTab == index
+                            val label = tabLabels[index]
+                            val liftOffset by animateDpAsState(
+                                targetValue = if (selected) (-4).dp else 0.dp,
+                                animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+                                label = "navIconLift_$index"
+                            )
+                            val iconScale by animateFloatAsState(
+                                targetValue = if (selected) 1.12f else 1.0f,
+                                animationSpec = tween(durationMillis = 260, easing = AppleEaseOutCubic),
+                                label = "navIconScale_$index"
+                            )
                             NavigationBarItem(
                                 selected = selected,
                                 onClick = { viewModel.selectTab(index) },
                                 icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = tab.title
-                                    )
+                                    Box(
+                                        modifier = Modifier.graphicsLayer {
+                                            translationY = liftOffset.toPx()
+                                            scaleX = iconScale
+                                            scaleY = iconScale
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = label
+                                        )
+                                    }
                                 },
-                                label = { Text(tab.title) },
+                                label = { Text(label) },
                                 modifier = Modifier.testTag(tab.testTag)
                             )
                         }
@@ -443,17 +563,25 @@ private fun ScamLensRootApp(
                         modifier = Modifier.fillMaxHeight()
                     ) {
                         ScamLensTabs.forEachIndexed { index, tab ->
-                            val selected = pagerState.currentPage == index
+                            val selected = state.activeTab == index
+                            val label = tabLabels[index]
+                            val liftOffset by animateDpAsState(
+                                targetValue = if (selected) (-3).dp else 0.dp,
+                                animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+                                label = "railIconLift_$index"
+                            )
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = { viewModel.selectTab(index) },
                                 icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = tab.title
-                                    )
+                                    Box(modifier = Modifier.graphicsLayer { translationY = liftOffset.toPx() }) {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = label
+                                        )
+                                    }
                                 },
-                                label = { Text(tab.title) },
+                                label = { Text(label) },
                                 modifier = Modifier.testTag(tab.testTag)
                             )
                         }
@@ -461,11 +589,49 @@ private fun ScamLensRootApp(
                 }
 
                 Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    ScamLensHeaderBar()
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        ScamLensHeaderBar(onMenuClick = null)
 
-                    HorizontalPager(
-                        state = pagerState,
-                        modifier = Modifier.weight(1f)
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = tabStatusMicroLabel != null,
+                            enter = slideInVertically(tween(240, easing = AppleEaseOutCubic)) { it } + fadeIn(tween(160)),
+                            exit = slideOutVertically(tween(200)) { -it } + fadeOut(tween(140)),
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(end = 16.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = ext.safeContainer,
+                                border = BorderStroke(1.dp, ext.safe.copy(alpha = 0.55f))
+                            ) {
+                                Text(
+                                    text = tabStatusMicroLabel.orEmpty(),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    color = ext.safe,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    AnimatedContent(
+                        targetState = state.activeTab,
+                        transitionSpec = {
+                            (slideInVertically(
+                                animationSpec = tween(durationMillis = 360, easing = AppleEaseOutCubic)
+                            ) { fullHeight -> (fullHeight * 0.08f).toInt().coerceAtLeast(56) } +
+                                fadeIn(tween(durationMillis = 220, easing = AppleEaseOutCubic)))
+                                .togetherWith(
+                                    slideOutVertically(
+                                        animationSpec = tween(durationMillis = 240, easing = AppleEaseOutCubic)
+                                    ) { fullHeight -> (fullHeight * 0.06f).toInt().coerceAtLeast(36) } +
+                                        fadeOut(tween(durationMillis = 160))
+                                )
+                        },
+                        modifier = Modifier.weight(1f),
+                        label = "scamlensTabTransition"
                     ) { page ->
                         when (page) {
                             0 -> HomeScreen(
@@ -487,7 +653,8 @@ private fun ScamLensRootApp(
                                 onDismissUpdate = viewModel::dismissOptionalUpdate,
                                 onHomeChatInputChange = viewModel::updateHomeChatInput,
                                 onSendHomeChat = viewModel::submitHomeChatQuery,
-                                onDismissHomeChatReply = viewModel::dismissHomeChatReply
+                                onDismissHomeChatReply = viewModel::dismissHomeChatReply,
+                                onOpenAddEmail = { viewModel.selectTab(2) }
                             )
 
                             1 -> ScanScreen(
@@ -516,13 +683,20 @@ private fun ScamLensRootApp(
                             2 -> YouScreen(
                                 state = state,
                                 onUpdateName = viewModel::updateUserName,
+                                onUpdateOptionalEmail = viewModel::updateOptionalEmail,
                                 onSelectTheme = viewModel::updateTheme,
                                 onToggleAutoScanOnPaste = viewModel::updateAutoScanOnPaste,
                                 onClearHistory = viewModel::clearAllHistory,
                                 onSwitchAccountClick = onSwitchGoogleAccount,
                                 onRetryAdminSync = { viewModel.retryPendingAdminSync(silent = false) },
                                 onCheckForUpdates = { viewModel.checkForAppUpdates(silent = false) },
-                                onUpdateNow = openUpdateUrl
+                                onUpdateNow = openUpdateUrl,
+                                onReplayIntro = onReplayIntro,
+                                onOpenMenuSection = { section -> viewModel.openMenu(section) },
+                                onOpenShareApp = viewModel::openShareSheet,
+                                onUpdateSmsAlertConsent = viewModel::submitSmsAlertConsent,
+                                onSaveWebsiteIngestUrl = viewModel::saveWebsiteIngestUrlOverride,
+                                onTestWebsiteConnection = viewModel::testWebsiteConnection
                             )
                         }
                     }
@@ -533,11 +707,15 @@ private fun ScamLensRootApp(
         if (state.isAssistantOpen) {
             AssistantDrawerModal(
                 userName = state.userPrefs.userName,
+                folderTitle = state.activeChatFolderTitle,
+                isReadOnlyArchive = state.isViewingArchivedChatFolder,
                 lockedScan = state.assistantLockedScan,
                 messages = state.chatMessages,
                 isTyping = state.isAssistantTyping,
                 onClearScanFocus = viewModel::clearAssistantScanFocus,
                 onSendMessage = viewModel::sendAssistantMessage,
+                onRetryLastMessage = viewModel::retryLastAssistantMessage,
+                onStartFreshChat = { viewModel.openAssistant() },
                 onDismiss = viewModel::closeAssistant
             )
         }
@@ -559,11 +737,81 @@ private fun ScamLensRootApp(
         }
 
         state.welcomeDispatchReceipt?.let { receipt ->
-            WelcomeReceiptDialog(
-                receipt = receipt,
-                onDismiss = viewModel::dismissWelcomeReceipt
+            if (!isIntroBlocking) {
+                WelcomeReceiptDialog(
+                    receipt = receipt,
+                    onDismiss = viewModel::dismissWelcomeReceipt
+                )
+            }
+        }
+
+        MenuSheetModal(
+            visible = state.isMenuOpen,
+            selectedSection = state.activeMenuSection,
+            state = state,
+            onSelectSection = viewModel::selectMenuSection,
+            onDismiss = viewModel::closeMenu,
+            onOpenShareSheet = viewModel::openShareSheet,
+            onSelectSubscription = viewModel::updateSubscriptionPlan,
+            onAddLinkedDevice = viewModel::addLinkedDevice,
+            onRemoveLinkedDevice = viewModel::removeLinkedDevice,
+            onInspectLinkedMessage = viewModel::inspectMessageFromLinkedDevice,
+            onSwitchGoogleAccount = {
+                viewModel.closeMenu()
+                onSwitchGoogleAccount()
+            },
+            onUpdateOptionalEmail = viewModel::updateOptionalEmail,
+            onToggleAutoScanOnPaste = viewModel::updateAutoScanOnPaste,
+            onOpenScanDetail = { scan ->
+                viewModel.closeMenu()
+                viewModel.openHistoryDetail(scan)
+            },
+            onOpenIntelligentAi = {
+                viewModel.closeMenu()
+                viewModel.openAssistant()
+            },
+            onOpenSavedChatFolder = viewModel::openSavedChatFolder,
+            onDeleteChatFolder = viewModel::deleteChatFolder,
+            onSelectTheme = viewModel::updateTheme,
+            onAddSafetyEvent = viewModel::addSafetyEvent,
+            onToggleSafetyEvent = viewModel::toggleSafetyEvent,
+            onDeleteSafetyEvent = viewModel::deleteSafetyEvent,
+            onUpdateNotificationPrefs = viewModel::updateNotificationPrefs,
+            onClearCacheOnly = viewModel::clearCacheOnly,
+            onClearScanHistory = viewModel::clearAllHistory,
+            onUpdateParentalControl = viewModel::updateParentalControl,
+            onUpdateAccessibility = viewModel::updateAccessibility,
+            onSelectLanguage = viewModel::selectAppLanguage
+        )
+
+        if (state.isShareSheetOpen) {
+            ShareAppSheet(
+                onDismiss = viewModel::closeShareSheet,
+                onShareCompleted = { platform ->
+                    viewModel.closeShareSheet()
+                    viewModel.showBanner("$platform पर शेयर खुल गया")
+                }
             )
         }
+
+        FirstTimeBlackGreenOnboardingOverlay(
+            visible = !isSplashVisible && state.showFirstTimeOnboarding,
+            displayName = state.userPrefs.userName,
+            onFinished = viewModel::completeFirstTimeOnboarding
+        )
+
+        SmsAlertConsentOverlay(
+            visible = !isSplashVisible && !state.showFirstTimeOnboarding && state.showSmsConsentPrompt,
+            mobileNumber = state.userPrefs.activeUser?.mobileNumber.orEmpty(),
+            onAllow = { viewModel.submitSmsAlertConsent(true) },
+            onDeny = { viewModel.submitSmsAlertConsent(false) }
+        )
+
+        WelcomeBackOverlay(
+            visible = !isIntroBlocking && state.showWelcomeBackBanner,
+            displayName = state.userPrefs.userName,
+            onFinished = viewModel::dismissWelcomeBackBanner
+        )
     }
 }
 
@@ -573,6 +821,7 @@ private fun WelcomeReceiptDialog(
     onDismiss: () -> Unit
 ) {
     val ext = LocalScamLensColors.current
+    val strings = LocalAppStrings.current
     Dialog(onDismissRequest = onDismiss) {
         GlassCard(
             accentBorderColor = ext.safe.copy(alpha = 0.65f),
@@ -602,7 +851,7 @@ private fun WelcomeReceiptDialog(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Text(
-                    text = "स्वागत संदेश • ScamLens",
+                    text = strings.welcomeReceiptTitle,
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.Bold,
@@ -655,7 +904,7 @@ private fun WelcomeReceiptDialog(
                         .bouncyPress()
                         .testTag("welcome_receipt_dismiss_btn")
                 ) {
-                    Text("आगे बढ़ें", fontWeight = FontWeight.Bold)
+                    Text(strings.continueBtn, fontWeight = FontWeight.Bold)
                 }
             }
         }

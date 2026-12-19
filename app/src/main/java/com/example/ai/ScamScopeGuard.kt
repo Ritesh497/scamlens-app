@@ -3,28 +3,32 @@ package com.example.ai
 import com.example.model.ScanCategory
 import com.example.model.ScanResult
 
+enum class QueryIntent {
+    SCAM_OR_APP,
+    GENERAL_SHORT
+}
+
 sealed class ScopeDecision {
-    data object InScope : ScopeDecision()
+    data class InScope(val intent: QueryIntent = QueryIntent.SCAM_OR_APP) : ScopeDecision()
     data class LocalResponse(
         val message: String,
-        val isOutOfScope: Boolean
+        val isOutOfScope: Boolean = false
     ) : ScopeDecision()
 }
 
 /**
- * Fast, deterministic local scope & intent filter executed BEFORE any Gemini API call.
- * Handles creator identity locally and blocks non-scam/unrelated prompts immediately on-device.
+ * Local intent & response-depth classifier executed before backend AI calls.
+ * NEVER refers users to another AI:
+ * - Scam / cyber-safety / ScamLens queries -> detailed, structured answers
+ * - General / normal queries -> short, crisp, clear answers from ScamLens technology AI itself
  */
 object ScamScopeGuard {
 
-    const val OUT_OF_SCOPE_MESSAGE =
-        "Yeh sawal aap kisi aur AI se pooch sakte hain. Mujhse only for aap scam ke related sawal pooch sakte hain."
-
     const val CREATOR_IDENTITY_REPLY =
-        "Mujhe Ritesh Technology naam ki company ne banaya hai aur mere developer ka naam Ritesh hai."
+        "Mujhe Ritesh Technology naam ki company ne banaya hai aur mere developer ka naam Ritesh hai. Main ScamLens technology AI hoon."
 
     private const val GREETING_REPLY =
-        "नमस्ते! मैं ScamLens AI सहायक हूँ। आप मुझसे किसी संदिग्ध SMS, लिंक, फोन नंबर, UPI ID, QR या ऑनलाइन फ्रॉड के बारे में पूछ सकते हैं।"
+        "नमस्ते! मैं ScamLens technology AI हूँ (by Ritesh Technology)। आप मुझसे किसी संदिग्ध SMS, लिंक, फोन नंबर, UPI, कॉल, या कोई भी सामान्य सवाल पूछ सकते हैं।"
 
     private val urlOrDomainRegex = Regex(
         pattern = "(https?://[^\\s]+|www\\.[^\\s]+|\\b[a-z0-9-]+\\.(com|in|co\\.in|org|net|xyz|click|top|buzz|tk|ml|ga|cf|gq|icu|vip|info|io|app|gov\\.in|edu|me|ly|gl)(/[^\\s]*)?)",
@@ -86,43 +90,21 @@ object ScamScopeGuard {
     )
 
     private val scanFollowUpTerms = listOf(
-        "why", "kyu", "kyun", "kyon", "kaise", "how", "what", "kya", "should i",
         "click", "open", "khol", "kholu", "kholna", "bharosa", "explain", "samjhao",
-        "samjho", "matlab", "batao", "next", "kya karu", "kya kare", "this link",
+        "samjho", "kya karu", "kya kare", "this link",
         "ye link", "yeh link", "is link", "this url", "this site", "this scan",
         "isme", "iska", "iski", "iske", "score", "red flag", "advice", "salah"
     )
 
-    private val obviousOutOfScopePatterns = listOf(
-        "prime minister", "president", "chief minister", "pradhanmantri", "pm of",
-        "capital of", "rajdhani", "history of", "who invented", "who discovered",
-        "who wrote", "who is the", "kahan hai", "kab hua", "photosynthesis",
-        "quantum", "gravity", "black hole", "solar system", "planet", "biology", "chemistry",
-        "physics", "geography", "taj mahal", "eiffel tower", "world war", "constitution",
-        "gdp", "population", "currency of",
-        "python", "javascript", "java code", "kotlin code", "c++", "html", "css", "sql",
-        "write a program", "write code", "code likho", "program likho", "algorithm",
-        "leetcode", "react", "node.js", "fix this bug", "regex for",
-        "solve ", "calculate", "derivative", "integral", "algebra", "trigonometry",
-        "square root", "kitna hota hai", "equation",
-        "poem", "kavita", "shayari", "story", "kahani", "joke", "chutkula",
-        "essay", "nibandh", "letter to", "leave application", "speech on", "resume",
-        "recipe", "banane ki vidhi", "cook ", "biryani", "paneer", "pasta", "cake",
-        "weather", "mausam", "temperature", "rain today", "forecast",
-        "cricket", "ipl", "world cup", "football", "fifa", "virat", "rohit", "dhoni",
-        "movie", "song", "lyrics", "gaana", "actor", "actress", "bollywood", "hollywood",
-        "horoscope", "rashifal", "astrology", "kundli",
-        "workout", "diet plan", "weight loss", "gym", "yoga",
-        "translate ", "translation", "meaning of ", "synonym", "antonym",
-        "travel", "hotel", "flight ticket", "itinerary", "best place to visit",
-        "love advice", "girlfriend", "boyfriend", "exam tips", "homework"
-    )
-
-    private val generalQuestionStarts = listOf(
-        "who is ", "who was ", "what is ", "what are ", "where is ", "when was ", "when did ",
-        "why is ", "why does ", "how to make ", "how to cook ", "how tall ", "how old ",
-        "tell me about ", "explain ", "define ", "write a ", "write an ", "give me a ",
-        "generate a ", "create a ", "kya hai ", "kaun tha ", "kaun hai ", "batao "
+    private val appFeatureHelpKeywords = listOf(
+        "scamlens technology", "scamlens", "menu", "subscribe", "subscription", "plan",
+        "link device", "companion", "privacy list", "users/", "isolation", "chat folder",
+        "chat history", "ai mode", "appearance", "theme", "events", "reminder", "notifications",
+        "storage", "cache", "parental", "kid", "family", "accessibility", "font size",
+        "high contrast", "app language", "marathi", "bengali", "tamil", "hindi", "hinglish",
+        "help and feedback", "feedback", "share your app", "onboarding", "sms alert",
+        "website connection", "मेन्यू", "प्राइवेसी", "पैरेंटल", "एक्सेसिबिलिटी", "भाषा",
+        "स्टोरेज", "थीम", "नोटिफिकेशन", "ऐप कैसे", "फीचर", "फ़ीचर", "मदद कैसे"
     )
 
     fun isCreatorIdentityQuestion(text: String): Boolean {
@@ -154,26 +136,23 @@ object ScamScopeGuard {
         }
 
         val hasArtifact = hasCyberArtifact(trimmed)
-        val hasCyberKeyword = hasCyberKeyword(lower)
-        val hasOutOfScopeTopic = hasObviousOutOfScopeTopic(lower)
+        val hasCyber = hasCyberKeyword(lower)
+        val hasAppHelp = hasAppHelpKeyword(lower)
 
-        if (hasOutOfScopeTopic && !hasArtifact && !hasCyberKeyword) {
-            return ScopeDecision.LocalResponse(OUT_OF_SCOPE_MESSAGE, isOutOfScope = true)
+        if (hasArtifact || hasCyber || hasAppHelp) {
+            return ScopeDecision.InScope(QueryIntent.SCAM_OR_APP)
         }
 
-        if (hasArtifact || hasCyberKeyword) {
-            return ScopeDecision.InScope
+        if (activeScanContext != null && scanFollowUpTerms.any { it in lower }) {
+            return ScopeDecision.InScope(QueryIntent.SCAM_OR_APP)
         }
 
-        if (activeScanContext != null && !hasOutOfScopeTopic) {
-            val isFollowUpAboutScan = scanFollowUpTerms.any { it in lower }
-            if (isFollowUpAboutScan) {
-                return ScopeDecision.InScope
-            }
-        }
-
-        return ScopeDecision.LocalResponse(OUT_OF_SCOPE_MESSAGE, isOutOfScope = true)
+        // Normal / general questions are answered directly by ScamLens technology AI — strictly short & crisp!
+        return ScopeDecision.InScope(QueryIntent.GENERAL_SHORT)
     }
+
+    private fun hasAppHelpKeyword(lower: String): Boolean =
+        appFeatureHelpKeywords.any { it in lower }
 
     fun evaluateScannerInput(
         input: String,
@@ -181,70 +160,21 @@ object ScamScopeGuard {
     ): ScopeDecision {
         val trimmed = input.trim()
         if (trimmed.isBlank()) {
-            return ScopeDecision.LocalResponse(OUT_OF_SCOPE_MESSAGE, isOutOfScope = true)
+            return ScopeDecision.LocalResponse(
+                message = "कृपया जांचने के लिए कोई SMS, लिंक, फ़ोन नंबर, UPI ID या फ़ाइल नाम दर्ज करें।",
+                isOutOfScope = false
+            )
         }
-        val lower = trimmed.lowercase()
-
         if (isCreatorIdentityQuestion(trimmed)) {
             return ScopeDecision.LocalResponse(CREATOR_IDENTITY_REPLY, isOutOfScope = false)
         }
-
-        val hasArtifact = hasCyberArtifact(trimmed)
-        val hasCyberKeyword = hasCyberKeyword(lower)
-        val hasOutOfScopeTopic = hasObviousOutOfScopeTopic(lower)
-
         return when (category) {
-            ScanCategory.LINK -> {
-                if (urlOrDomainRegex.containsMatchIn(trimmed) || hasCyberKeyword) {
-                    ScopeDecision.InScope
-                } else {
-                    ScopeDecision.LocalResponse(OUT_OF_SCOPE_MESSAGE, isOutOfScope = true)
-                }
-            }
-            ScanCategory.UPI -> {
-                if (upiRegex.containsMatchIn(trimmed) || ("@" in trimmed && !hasOutOfScopeTopic)) {
-                    ScopeDecision.InScope
-                } else if (hasOutOfScopeTopic || !hasCyberKeyword) {
-                    ScopeDecision.LocalResponse(OUT_OF_SCOPE_MESSAGE, isOutOfScope = true)
-                } else {
-                    ScopeDecision.InScope
-                }
-            }
-            ScanCategory.PHONE -> {
-                val digitCount = trimmed.count { it.isDigit() }
-                if (digitCount >= 4 && !hasOutOfScopeTopic) {
-                    ScopeDecision.InScope
-                } else if (hasOutOfScopeTopic || digitCount < 3) {
-                    ScopeDecision.LocalResponse(OUT_OF_SCOPE_MESSAGE, isOutOfScope = true)
-                } else {
-                    ScopeDecision.InScope
-                }
-            }
-            ScanCategory.FILE -> {
-                if (fileExtRegex.containsMatchIn(trimmed) || hasCyberKeyword) {
-                    ScopeDecision.InScope
-                } else {
-                    ScopeDecision.LocalResponse(OUT_OF_SCOPE_MESSAGE, isOutOfScope = true)
-                }
-            }
-            ScanCategory.QR -> {
-                if (hasArtifact || hasCyberKeyword || !hasOutOfScopeTopic) {
-                    ScopeDecision.InScope
-                } else {
-                    ScopeDecision.LocalResponse(OUT_OF_SCOPE_MESSAGE, isOutOfScope = true)
-                }
-            }
-            ScanCategory.TEXT -> {
-                if (hasArtifact || hasCyberKeyword || currencyRegex.containsMatchIn(trimmed)) {
-                    ScopeDecision.InScope
-                } else if (hasOutOfScopeTopic || looksLikeGeneralQuestion(lower)) {
-                    ScopeDecision.LocalResponse(OUT_OF_SCOPE_MESSAGE, isOutOfScope = true)
-                } else if (trimmed.length < 18 && !trimmed.contains("\n")) {
-                    ScopeDecision.LocalResponse(OUT_OF_SCOPE_MESSAGE, isOutOfScope = true)
-                } else {
-                    ScopeDecision.InScope
-                }
-            }
+            ScanCategory.LINK,
+            ScanCategory.UPI,
+            ScanCategory.PHONE,
+            ScanCategory.FILE,
+            ScanCategory.QR,
+            ScanCategory.TEXT -> ScopeDecision.InScope(QueryIntent.SCAM_OR_APP)
         }
     }
 
@@ -252,7 +182,8 @@ object ScamScopeGuard {
         return urlOrDomainRegex.containsMatchIn(text) ||
             upiRegex.containsMatchIn(text) ||
             phoneDigitsRegex.containsMatchIn(text) ||
-            fileExtRegex.containsMatchIn(text)
+            fileExtRegex.containsMatchIn(text) ||
+            currencyRegex.containsMatchIn(text)
     }
 
     private fun hasCyberKeyword(lower: String): Boolean {
@@ -263,18 +194,5 @@ object ScamScopeGuard {
                 kw in lower
             }
         }
-    }
-
-    private fun hasObviousOutOfScopeTopic(lower: String): Boolean {
-        if (obviousOutOfScopePatterns.any { it in lower }) return true
-        if (Regex("^\\s*\\d+\\s*[+\\-*/x×÷]\\s*\\d+\\s*[=?]*\\s*$", RegexOption.IGNORE_CASE).matches(lower)) {
-            return true
-        }
-        return false
-    }
-
-    private fun looksLikeGeneralQuestion(lower: String): Boolean {
-        return generalQuestionStarts.any { lower.startsWith(it) } ||
-            (lower.endsWith("?") && !hasCyberKeyword(lower))
     }
 }

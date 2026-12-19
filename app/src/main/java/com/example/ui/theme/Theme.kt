@@ -13,6 +13,10 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
+import androidx.compose.material3.Typography
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.lerp
+
 @Immutable
 data class ScamLensExtendedColors(
     val glassCard: Color,
@@ -24,7 +28,8 @@ data class ScamLensExtendedColors(
     val danger: Color,
     val dangerContainer: Color,
     val subtleText: Color,
-    val isDark: Boolean
+    val isDark: Boolean,
+    val highContrastBorders: Boolean = false
 )
 
 val LocalScamLensColors = staticCompositionLocalOf {
@@ -38,7 +43,8 @@ val LocalScamLensColors = staticCompositionLocalOf {
         danger = DangerCrimson,
         dangerContainer = Color(0xFF2F0D10),
         subtleText = Color(0xFF8FA3B8),
-        isDark = true
+        isDark = true,
+        highContrastBorders = false
     )
 }
 
@@ -213,16 +219,73 @@ private fun colorSchemeFor(themeId: ScamLensThemeId): Pair<ColorScheme, ScamLens
     }
 }
 
+private fun scaledTypography(scale: Float): Typography {
+    val factor = scale.coerceIn(0.95f, 1.35f)
+    if (factor == 1.0f) return ScamLensTypography
+    return Typography(
+        displayLarge = ScamLensTypography.displayLarge.copy(
+            fontSize = ScamLensTypography.displayLarge.fontSize * factor,
+            lineHeight = ScamLensTypography.displayLarge.lineHeight * factor
+        ),
+        headlineMedium = ScamLensTypography.headlineMedium.copy(
+            fontSize = ScamLensTypography.headlineMedium.fontSize * factor,
+            lineHeight = ScamLensTypography.headlineMedium.lineHeight * factor
+        ),
+        titleLarge = ScamLensTypography.titleLarge.copy(
+            fontSize = ScamLensTypography.titleLarge.fontSize * factor,
+            lineHeight = ScamLensTypography.titleLarge.lineHeight * factor
+        ),
+        titleMedium = ScamLensTypography.titleMedium.copy(
+            fontSize = ScamLensTypography.titleMedium.fontSize * factor,
+            lineHeight = ScamLensTypography.titleMedium.lineHeight * factor
+        ),
+        bodyLarge = ScamLensTypography.bodyLarge.copy(
+            fontSize = ScamLensTypography.bodyLarge.fontSize * factor,
+            lineHeight = ScamLensTypography.bodyLarge.lineHeight * factor
+        ),
+        bodyMedium = ScamLensTypography.bodyMedium.copy(
+            fontSize = ScamLensTypography.bodyMedium.fontSize * factor,
+            lineHeight = ScamLensTypography.bodyMedium.lineHeight * factor
+        ),
+        labelLarge = ScamLensTypography.labelLarge.copy(
+            fontSize = ScamLensTypography.labelLarge.fontSize * factor,
+            lineHeight = ScamLensTypography.labelLarge.lineHeight * factor
+        ),
+        labelSmall = ScamLensTypography.labelSmall.copy(
+            fontSize = ScamLensTypography.labelSmall.fontSize * factor,
+            lineHeight = ScamLensTypography.labelSmall.lineHeight * factor
+        )
+    )
+}
+
 @Composable
 fun ScamLensTheme(
     themeId: ScamLensThemeId = ScamLensThemeId.CYBER_NAVY,
+    accessibilityFontScale: Float = 1.0f,
+    highContrastBorders: Boolean = false,
+    appLanguage: com.example.model.AppLanguage = com.example.model.AppLanguage.HINDI,
     content: @Composable () -> Unit
 ) {
-    val (colorScheme, extendedColors) = colorSchemeFor(themeId)
-    CompositionLocalProvider(LocalScamLensColors provides extendedColors) {
+    val (colorScheme, baseExtended) = colorSchemeFor(themeId)
+    val extendedColors = remember(baseExtended, highContrastBorders, colorScheme) {
+        if (highContrastBorders) {
+            baseExtended.copy(
+                glassBorder = lerp(baseExtended.glassBorder, colorScheme.primary, 0.55f),
+                highContrastBorders = true
+            )
+        } else {
+            baseExtended
+        }
+    }
+    val typography = remember(accessibilityFontScale) { scaledTypography(accessibilityFontScale) }
+    val strings = remember(appLanguage) { stringsFor(appLanguage) }
+    CompositionLocalProvider(
+        LocalScamLensColors provides extendedColors,
+        LocalAppStrings provides strings
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
-            typography = ScamLensTypography,
+            typography = typography,
             shapes = ScamLensShapes,
             content = content
         )

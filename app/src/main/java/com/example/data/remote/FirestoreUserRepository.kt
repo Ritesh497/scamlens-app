@@ -81,6 +81,11 @@ data class FirestoreUserProfile(
     val email: String = "",
     val mobileNumber: String = "",
     val displayName: String = "",
+    val birthDate: String = "",
+    val discoverySource: String = "",
+    val emailSkipped: Boolean = false,
+    val hasCompletedProfileRotation: Boolean = false,
+    val authProvider: String = "email",
     val themeId: String = "cyber_navy",
     val autoScanOnPaste: Boolean = true,
     val syncedToAdmin: Boolean = false,
@@ -139,17 +144,15 @@ class FirestoreUserRepository(
         )
     )
 
-    private fun requireUid(expectedUserId: String): String {
-        val uid = auth.currentUser?.uid
-            ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
-        check(uid == expectedUserId) { "Signed-in user mismatch; refusing cross-user operation." }
-        return uid
+    private fun matchingFirebaseUidOrNull(expectedUserId: String): String? {
+        val uid = auth.currentUser?.uid ?: return null
+        return if (uid == expectedUserId) uid else null
     }
 
     suspend fun getUserProfile(userId: String): Result<FirestoreUserProfile?> {
-        val docPath = "users/$userId"
+        val uid = matchingFirebaseUidOrNull(userId) ?: return Result.success(null)
+        val docPath = "users/$uid"
         return try {
-            val uid = requireUid(userId)
             val snap = db.collection("users").document(uid).get().await()
             val profile = if (snap.exists()) {
                 snap.toObject(
@@ -169,7 +172,11 @@ class FirestoreUserRepository(
     }
 
     fun observeUserProfile(userId: String): Flow<FirestoreUserProfile?> = flow {
-        val uid = requireUid(userId)
+        val uid = matchingFirebaseUidOrNull(userId)
+        if (uid == null) {
+            emit(null)
+            return@flow
+        }
         val path = "users/$uid"
         emitAll(
             db.collection("users").document(uid)
@@ -205,17 +212,23 @@ class FirestoreUserRepository(
         displayName: String,
         themeId: String,
         autoScanOnPaste: Boolean,
-        syncedToAdmin: Boolean
+        syncedToAdmin: Boolean,
+        birthDate: String = "",
+        discoverySource: String = "",
+        emailSkipped: Boolean = false,
+        hasCompletedProfileRotation: Boolean = false,
+        authProvider: String = "email"
     ): Result<Unit> {
-        val docPath = "users/$userId"
+        val uid = matchingFirebaseUidOrNull(userId) ?: return Result.success(Unit)
+        val docPath = "users/$uid"
         return try {
-            val uid = requireUid(userId)
             val cleanEmail = email.trim().lowercase().take(160)
             val cleanMobile = mobileNumber.trim().take(20)
-            val cleanName = displayName.trim().ifBlank { "रक्षित" }.take(60)
+            if (cleanEmail.length < 3 && cleanMobile.length < 10) {
+                return Result.success(Unit)
+            }
+            val cleanName = displayName.trim().take(60)
             val cleanTheme = themeId.trim().ifBlank { "cyber_navy" }.take(40)
-            require(cleanEmail.length >= 3) { "Valid email required" }
-            require(cleanMobile.length >= 10) { "Valid mobile number required" }
 
             val docRef = db.collection("users").document(uid)
             val existingSnap = docRef.get().await()
@@ -225,6 +238,11 @@ class FirestoreUserRepository(
                     "email" to cleanEmail,
                     "mobileNumber" to cleanMobile,
                     "displayName" to cleanName,
+                    "birthDate" to birthDate.trim().take(40),
+                    "discoverySource" to discoverySource.trim().take(120),
+                    "emailSkipped" to emailSkipped,
+                    "hasCompletedProfileRotation" to hasCompletedProfileRotation,
+                    "authProvider" to authProvider.trim().ifBlank { "email" }.take(24),
                     "themeId" to cleanTheme,
                     "autoScanOnPaste" to autoScanOnPaste,
                     "syncedToAdmin" to syncedToAdmin,
@@ -237,6 +255,11 @@ class FirestoreUserRepository(
                     "email" to cleanEmail,
                     "mobileNumber" to cleanMobile,
                     "displayName" to cleanName,
+                    "birthDate" to birthDate.trim().take(40),
+                    "discoverySource" to discoverySource.trim().take(120),
+                    "emailSkipped" to emailSkipped,
+                    "hasCompletedProfileRotation" to hasCompletedProfileRotation,
+                    "authProvider" to authProvider.trim().ifBlank { "email" }.take(24),
                     "syncedToAdmin" to syncedToAdmin,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -252,10 +275,10 @@ class FirestoreUserRepository(
     }
 
     suspend fun updateDisplayName(userId: String, displayName: String): Result<Unit> {
-        val docPath = "users/$userId"
+        val uid = matchingFirebaseUidOrNull(userId) ?: return Result.success(Unit)
+        val docPath = "users/$uid"
         return try {
-            val uid = requireUid(userId)
-            val clean = displayName.trim().ifBlank { "रक्षित" }.take(60)
+            val clean = displayName.trim().take(60)
             db.collection("users").document(uid).update(
                 mapOf(
                     "displayName" to clean,
@@ -272,9 +295,9 @@ class FirestoreUserRepository(
     }
 
     suspend fun updateTheme(userId: String, themeId: String): Result<Unit> {
-        val docPath = "users/$userId"
+        val uid = matchingFirebaseUidOrNull(userId) ?: return Result.success(Unit)
+        val docPath = "users/$uid"
         return try {
-            val uid = requireUid(userId)
             db.collection("users").document(uid).update(
                 mapOf(
                     "themeId" to themeId.trim().take(40),
@@ -291,9 +314,9 @@ class FirestoreUserRepository(
     }
 
     suspend fun updateAutoScanOnPaste(userId: String, enabled: Boolean): Result<Unit> {
-        val docPath = "users/$userId"
+        val uid = matchingFirebaseUidOrNull(userId) ?: return Result.success(Unit)
+        val docPath = "users/$uid"
         return try {
-            val uid = requireUid(userId)
             db.collection("users").document(uid).update(
                 mapOf(
                     "autoScanOnPaste" to enabled,
@@ -310,9 +333,9 @@ class FirestoreUserRepository(
     }
 
     suspend fun updateSyncedToAdmin(userId: String, synced: Boolean): Result<Unit> {
-        val docPath = "users/$userId"
+        val uid = matchingFirebaseUidOrNull(userId) ?: return Result.success(Unit)
+        val docPath = "users/$uid"
         return try {
-            val uid = requireUid(userId)
             db.collection("users").document(uid).update(
                 mapOf(
                     "syncedToAdmin" to synced,
@@ -329,7 +352,11 @@ class FirestoreUserRepository(
     }
 
     fun observeUserScans(userId: String): Flow<List<ScanResult>> = flow {
-        val uid = requireUid(userId)
+        val uid = matchingFirebaseUidOrNull(userId)
+        if (uid == null) {
+            emit(emptyList())
+            return@flow
+        }
         val path = "users/$uid/scans"
         emitAll(
             db.collection("users").document(uid).collection("scans")
@@ -356,9 +383,9 @@ class FirestoreUserRepository(
     }
 
     suspend fun saveScan(userId: String, scanId: String, result: ScanResult): Result<Unit> {
-        val docPath = "users/$userId/scans/$scanId"
+        val uid = matchingFirebaseUidOrNull(userId) ?: return Result.success(Unit)
+        val docPath = "users/$uid/scans/$scanId"
         return try {
-            val uid = requireUid(userId)
             require(scanId.isNotBlank() && scanId.length <= 128) { "Invalid scan ID" }
             val boundedFlags = result.redFlags.take(10).map { it.take(300) }
             val rawMap = mutableMapOf<String, Any?>(
@@ -396,9 +423,9 @@ class FirestoreUserRepository(
 
     suspend fun deleteScan(userId: String, scanId: String): Result<Unit> {
         if (scanId.isBlank()) return Result.success(Unit)
-        val docPath = "users/$userId/scans/$scanId"
+        val uid = matchingFirebaseUidOrNull(userId) ?: return Result.success(Unit)
+        val docPath = "users/$uid/scans/$scanId"
         return try {
-            val uid = requireUid(userId)
             db.collection("users").document(uid)
                 .collection("scans").document(scanId)
                 .delete()
@@ -413,9 +440,9 @@ class FirestoreUserRepository(
     }
 
     suspend fun clearAllScans(userId: String): Result<Unit> {
-        val colPath = "users/$userId/scans"
+        val uid = matchingFirebaseUidOrNull(userId) ?: return Result.success(Unit)
+        val colPath = "users/$uid/scans"
         return try {
-            val uid = requireUid(userId)
             val snapshot = db.collection("users").document(uid).collection("scans").get().await()
             val docs = snapshot.documents
             docs.chunked(400).forEach { chunk ->

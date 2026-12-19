@@ -73,12 +73,14 @@ import com.example.model.InputTab
 import com.example.model.QuickCheckTab
 import com.example.model.ScanResult
 import com.example.model.VerdictLevel
+import com.example.ui.components.BottomToTopReveal
 import com.example.ui.components.EngagingScanAnimationCard
 import com.example.ui.components.GlassCard
 import com.example.ui.components.QuickNumberUpiCard
 import com.example.ui.components.ScanResultCard
 import com.example.ui.components.bouncyPress
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalScamLensColors
 import com.example.viewmodel.ScamLensUiState
 import kotlinx.coroutines.Dispatchers
@@ -116,6 +118,7 @@ fun ScanScreen(
     modifier: Modifier = Modifier
 ) {
     val ext = LocalScamLensColors.current
+    val strings = LocalAppStrings.current
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -179,14 +182,15 @@ fun ScanScreen(
         ) {
             // 1. Main Threat Scanner Card
             item {
-                GlassCard(accentBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)) {
+                BottomToTopReveal(offsetPx = 42f) {
+                    GlassCard(accentBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)) {
                     Text(
-                        text = "AI Threat Scanner",
+                        text = strings.aiThreatScannerTitle,
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "संदिग्ध SMS, लिंक, फाइल या QR कोड की तुरंत जांच करें",
+                        text = strings.aiThreatScannerSubtitle,
                         style = MaterialTheme.typography.bodyMedium,
                         color = ext.subtleText
                     )
@@ -230,7 +234,7 @@ fun ScanScreen(
                                     )
                                     Spacer(modifier = Modifier.width(5.dp))
                                     Text(
-                                        text = tab.label,
+                                        text = strings.inputTabLabel(tab),
                                         style = MaterialTheme.typography.labelLarge,
                                         color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -283,7 +287,7 @@ fun ScanScreen(
                         ) {
                             Icon(Icons.Rounded.AttachFile, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("डिवाइस से फाइल चुनें (Metadata Check)")
+                            Text(strings.pickDeviceFileBtn)
                         }
                     }
 
@@ -307,11 +311,11 @@ fun ScanScreen(
                                 color = MaterialTheme.colorScheme.onPrimary
                             )
                             Spacer(modifier = Modifier.width(10.dp))
-                            Text("जांच हो रही है...", fontWeight = FontWeight.Bold)
+                            Text(strings.scanningNowBtn, fontWeight = FontWeight.Bold)
                         } else {
                             Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("✨ Check for Scam", fontWeight = FontWeight.Bold)
+                            Text(strings.checkForScamBtn, fontWeight = FontWeight.Bold)
                         }
                     }
 
@@ -337,7 +341,7 @@ fun ScanScreen(
                         ) {
                             Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("पेस्ट करें")
+                            Text(strings.pasteBtn)
                         }
 
                         OutlinedButton(
@@ -357,13 +361,13 @@ fun ScanScreen(
                                 modifier = Modifier.size(17.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("QR स्कैन", color = MaterialTheme.colorScheme.secondary)
+                            Text(strings.qrScanBtn, color = MaterialTheme.colorScheme.secondary)
                         }
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
-                        text = "1-TAP TEST SAMPLES",
+                        text = strings.oneTapSamplesTitle,
                         style = MaterialTheme.typography.labelSmall,
                         color = ext.subtleText
                     )
@@ -377,7 +381,7 @@ fun ScanScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         SampleChip(
-                            label = "नमूना घोटाला",
+                            label = strings.sampleScamChip,
                             accentColor = ext.danger,
                             tag = "sample_scam_chip",
                             onClick = {
@@ -388,7 +392,7 @@ fun ScanScreen(
                             }
                         )
                         SampleChip(
-                            label = "लॉटरी झांसा",
+                            label = strings.sampleLotteryChip,
                             accentColor = ext.suspicious,
                             tag = "sample_lottery_chip",
                             onClick = {
@@ -399,7 +403,7 @@ fun ScanScreen(
                             }
                         )
                         SampleChip(
-                            label = "सेफ मैसेज",
+                            label = strings.sampleSafeChip,
                             accentColor = ext.safe,
                             tag = "sample_safe_chip",
                             onClick = {
@@ -410,6 +414,7 @@ fun ScanScreen(
                             }
                         )
                     }
+                }
                 }
             }
 
@@ -468,14 +473,14 @@ fun ScanScreen(
                                 tint = MaterialTheme.colorScheme.primary
                             )
                             Text(
-                                text = "स्कैन फोल्डर (${state.scanHistory.size})",
+                                text = "${strings.scanFolderTitle} (${state.scanHistory.size})",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onBackground
                             )
                         }
                         if (state.scanHistory.isNotEmpty()) {
                             TextButton(onClick = onClearHistory) {
-                                Text("Clear All", color = ext.danger)
+                                Text(strings.clearAllBtn, color = ext.danger)
                             }
                         }
                     }
@@ -490,7 +495,7 @@ fun ScanScreen(
                             FilterChip(
                                 selected = state.historyFilter == filter,
                                 onClick = { onSelectHistoryFilter(filter) },
-                                label = { Text(filter.label) }
+                                label = { Text(strings.historyFilterLabel(filter)) }
                             )
                         }
                     }
@@ -514,12 +519,12 @@ fun ScanScreen(
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = "स्कैन फोल्डर खाली है",
+                                text = strings.emptyFolderTitle,
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "ऊपर कोई भी संदेश, लिंक या नंबर जांचें — सभी रिपोर्ट यहाँ अपने-आप सेव होंगी।",
+                                text = strings.emptyFolderDesc,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = ext.subtleText
                             )

@@ -76,71 +76,80 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
-import com.example.BuildConfig
+import com.example.auth.InAppOtpChallenge
+import com.example.auth.PhoneValidationResult
+import com.example.auth.createInAppOtpChallenge
 import com.example.auth.launchInteractiveGoogleSignIn
-import com.example.auth.linkGoogleEmailToCurrentUser
 import com.example.auth.normalizePhoneForOtp
 import com.example.auth.sendPhoneOtp
+import com.example.auth.validateMobileForOtp
+import com.example.auth.verifyInAppOtp
 import com.example.auth.verifyPhoneOtpCode
-import com.example.data.prefs.UserPreferencesRepository
-import com.example.network.AdminBackendClient
+import com.example.notifications.WelcomeMessageNotifier
 import com.example.ui.components.GlassCard
 import com.example.ui.components.ScamLensLogoMark
 import com.example.ui.components.bouncyPress
 import com.example.ui.theme.LocalScamLensColors
 import com.google.firebase.auth.PhoneAuthProvider
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 
 private enum class AuthScreenMode {
-    EMAIL_PRIMARY,
+    CHOOSER,
     PHONE_OTP
 }
 
 /**
  * Primary Entry Auth Screen:
- * 1) Verified Email Sign-In (Google Credential Manager) first,
- * 2) Emerald-green "और option चुनें" action below it to switch to Mobile Number + OTP Sign-In,
- * 3) "by Ritesh Technology" bio signature at bottom.
+ * Shows ONLY 2 crisp options on launch:
+ * 1) "Mobile Number से Sign In"
+ * 2) "Email से Sign In"
+ * "by Ritesh Technology" bio signature at bottom.
  */
 @Composable
 fun GoogleAuthScreen(
     onAuthSuccess: () -> Unit,
+    onMobileSessionSignedIn: (normalizedPhone: String) -> Unit = {},
     onPreserveMobileDraft: (String) -> Unit = {},
+    credentialManager: CredentialManager? = null,
     modifier: Modifier = Modifier
 ) {
     val ext = LocalScamLensColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val resolvedCredentialManager = credentialManager ?: remember(context) { CredentialManager.create(context) }
 
-    var authMode by remember { mutableStateOf(AuthScreenMode.EMAIL_PRIMARY) }
+    var authMode by remember { mutableStateOf(AuthScreenMode.CHOOSER) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    // Phone sign-in & OTP state
+    // Phone sign-in & 6-digit OTP state (live SMS or ScamLens by Ritesh Technology in-app OTP fallback)
     var phoneInput by remember { mutableStateOf("") }
-    var discoveredEmailHint by remember { mutableStateOf<String?>(null) }
     var otpInput by remember { mutableStateOf("") }
     var verificationId by remember { mutableStateOf<String?>(null) }
+    var inAppChallenge by remember { mutableStateOf<InAppOtpChallenge?>(null) }
     var resendToken by remember { mutableStateOf<PhoneAuthProvider.ForceResendingToken?>(null) }
     var resendCooldownSec by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(verificationId, resendCooldownSec) {
-        if (verificationId != null && resendCooldownSec > 0) {
+    val hasActiveOtpStep = verificationId != null || inAppChallenge != null
+
+    LaunchedEffect(hasActiveOtpStep, resendCooldownSec) {
+        if (hasActiveOtpStep && resendCooldownSec > 0) {
             delay(1000L)
             resendCooldownSec -= 1
         }
     }
 
-    val bgGradient = Brush.verticalGradient(
-        listOf(
-            MaterialTheme.colorScheme.background,
-            MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-            MaterialTheme.colorScheme.background
+    val bgColor = MaterialTheme.colorScheme.background
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    val bgGradient = remember(bgColor, surfaceColor) {
+        Brush.verticalGradient(
+            listOf(
+                bgColor,
+                surfaceColor.copy(alpha = 0.85f),
+                bgColor
+            )
         )
-    )
+    }
 
     Box(
         modifier = modifier
@@ -168,7 +177,7 @@ fun GoogleAuthScreen(
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "THREAT INTELLIGENCE",
+                text = "LATEST TECHNOLOGY",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary,
                 letterSpacing = 2.4.sp
@@ -192,52 +201,75 @@ fun GoogleAuthScreen(
                 label = "authModeTransition"
             ) { mode ->
                 when (mode) {
-                    AuthScreenMode.EMAIL_PRIMARY -> {
+                    AuthScreenMode.CHOOSER -> {
                         GlassCard(accentBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(ext.safeContainer),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Email,
-                                        contentDescription = null,
-                                        tint = ext.safe,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                Column {
-                                    Text(
-                                        text = "Email से साइन इन करें",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = "अपने सत्यापित Google Email अकाउंट से सुरक्षित लॉगिन करें",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = ext.subtleText
-                                    )
-                                }
-                            }
+                            Text(
+                                text = "ScamLens में साइन इन करें",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "जारी रखने के लिए नीचे दिए 2 में से एक विकल्प चुनें",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = ext.subtleText,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
 
-                            Spacer(modifier = Modifier.height(16.dp))
+                            Spacer(modifier = Modifier.height(18.dp))
 
                             AuthErrorBanner(errorMessage = errorMessage)
 
+                            // Option 1: Mobile Number Sign-In
                             Button(
+                                onClick = {
+                                    errorMessage = null
+                                    verificationId = null
+                                    inAppChallenge = null
+                                    otpInput = ""
+                                    authMode = AuthScreenMode.PHONE_OTP
+                                },
+                                enabled = !isLoading,
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 56.dp)
+                                    .bouncyPress()
+                                    .testTag("more_sign_in_options_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PhoneAndroid,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = "Mobile Number से Sign In",
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            // Option 2: Email Sign-In
+                            OutlinedButton(
                                 onClick = {
                                     errorMessage = null
                                     isLoading = true
                                     launchInteractiveGoogleSignIn(
                                         context = context,
-                                        credentialManager = credentialManager,
+                                        credentialManager = resolvedCredentialManager,
                                         scope = scope,
                                         onAuthSuccess = {
                                             isLoading = false
@@ -254,9 +286,10 @@ fun GoogleAuthScreen(
                                 },
                                 enabled = !isLoading,
                                 shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(54.dp)
+                                    .heightIn(min = 56.dp)
                                     .bouncyPress()
                                     .testTag("google_sign_in_button")
                             ) {
@@ -264,18 +297,22 @@ fun GoogleAuthScreen(
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(20.dp),
                                         strokeWidth = 2.2.dp,
-                                        color = MaterialTheme.colorScheme.onPrimary
+                                        color = MaterialTheme.colorScheme.primary
                                     )
                                     Spacer(modifier = Modifier.width(10.dp))
-                                    Text("Email से साइन इन हो रहा है...", fontWeight = FontWeight.Bold)
+                                    Text("Email से Sign In हो रहा है...", fontWeight = FontWeight.Bold)
                                 } else {
                                     Icon(
-                                        Icons.Rounded.Lock,
+                                        Icons.Rounded.Email,
                                         contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(20.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Email से साइन इन करें", fontWeight = FontWeight.Bold)
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        text = "Email से Sign In",
+                                        fontWeight = FontWeight.Bold,
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Icon(
                                         Icons.AutoMirrored.Rounded.ArrowForward,
@@ -284,67 +321,6 @@ fun GoogleAuthScreen(
                                     )
                                 }
                             }
-
-                            Spacer(modifier = Modifier.height(16.dp))
-                            HorizontalDivider(color = ext.glassBorder)
-                            Spacer(modifier = Modifier.height(12.dp))
-
-                            // Green "और option चुनें" option to open Mobile Number + OTP Sign-In
-                            Surface(
-                                onClick = {
-                                    errorMessage = null
-                                    verificationId = null
-                                    otpInput = ""
-                                    authMode = AuthScreenMode.PHONE_OTP
-                                },
-                                enabled = !isLoading,
-                                shape = RoundedCornerShape(14.dp),
-                                color = ext.safeContainer,
-                                border = BorderStroke(1.dp, ext.safe.copy(alpha = 0.55f)),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .bouncyPress()
-                                    .testTag("more_sign_in_options_button")
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PhoneAndroid,
-                                        contentDescription = null,
-                                        tint = ext.safe,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = "और option चुनें",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = ext.safe,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                        contentDescription = "मोबाइल और OTP से साइन इन चुनें",
-                                        tint = ext.safe,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "मोबाइल नंबर और OTP से साइन इन करने के लिए ऊपर हरे बटन पर टैप करें",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = ext.subtleText,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth()
-                            )
                         }
                     }
 
@@ -376,7 +352,7 @@ fun GoogleAuthScreen(
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = "मोबाइल से जुड़ी Email ID अपने-आप खोजकर सुरक्षित लॉगिन करें",
+                                        text = "बिना Email के केवल मोबाइल नंबर और 6-अंकों के OTP से सुरक्षित साइन इन करें",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = ext.subtleText
                                     )
@@ -387,32 +363,12 @@ fun GoogleAuthScreen(
 
                             AuthErrorBanner(errorMessage = errorMessage)
 
-                            if (!discoveredEmailHint.isNullOrBlank()) {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = ext.safeContainer,
-                                    border = BorderStroke(1.dp, ext.safe.copy(alpha = 0.4f)),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(bottom = 12.dp)
-                                ) {
-                                    Text(
-                                        text = "जुड़ी Email ID मिली: $discoveredEmailHint — कृपया Google खाते से पुष्टि करें",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = ext.safe,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                                    )
-                                }
-                            }
-
-                            if (verificationId == null) {
+                            if (!hasActiveOtpStep) {
                                 OutlinedTextField(
                                     value = phoneInput,
                                     onValueChange = {
                                         phoneInput = it
                                         onPreserveMobileDraft(it)
-                                        discoveredEmailHint = null
                                         errorMessage = null
                                     },
                                     singleLine = true,
@@ -434,85 +390,26 @@ fun GoogleAuthScreen(
 
                                 Button(
                                     onClick = {
-                                        val normalized = normalizePhoneForOtp(phoneInput)
-                                        if (normalized == null) {
-                                            errorMessage = "कृपया 10 अंकों का सही मोबाइल नंबर या +91 के साथ नंबर दर्ज करें"
-                                            return@Button
+                                        val validation = validateMobileForOtp(phoneInput)
+                                        val normalized = when (validation) {
+                                            is PhoneValidationResult.Valid -> validation.normalizedE164
+                                            is PhoneValidationResult.Rejected -> {
+                                                errorMessage = validation.reason
+                                                return@Button
+                                            }
                                         }
                                         onPreserveMobileDraft(normalized)
                                         errorMessage = null
-                                        discoveredEmailHint = null
-                                        isLoading = true
-                                        scope.launch {
-                                            val prefsRepo = UserPreferencesRepository(context.applicationContext)
-                                            val foundLocal = prefsRepo.findCachedEmailByMobile(normalized)
-                                            val linkedEmail = if (!foundLocal.isNullOrBlank()) {
-                                                foundLocal
-                                            } else {
-                                                val adminClient = AdminBackendClient()
-                                                val baseUrl = BuildConfig.ADMIN_API_BASE_URL.trim().trimEnd('/')
-                                                    .ifBlank { "http://10.0.2.2:4000" }
-                                                withTimeoutOrNull(1200L) {
-                                                    adminClient.lookupEmailByMobile(baseUrl, normalized).getOrNull()
-                                                }
-                                            }
-                                            if (!linkedEmail.isNullOrBlank()) {
-                                                discoveredEmailHint = linkedEmail
-                                            }
-                                            launchInteractiveGoogleSignIn(
-                                                context = context,
-                                                credentialManager = credentialManager,
-                                                scope = scope,
-                                                onAuthSuccess = {
-                                                    isLoading = false
-                                                    onAuthSuccess()
-                                                },
-                                                onAuthCancelled = {
-                                                    isLoading = false
-                                                },
-                                                onAuthError = { msg ->
-                                                    isLoading = false
-                                                    errorMessage = msg
-                                                }
-                                            )
-                                        }
-                                    },
-                                    enabled = !isLoading && phoneInput.isNotBlank(),
-                                    shape = RoundedCornerShape(16.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(52.dp)
-                                        .bouncyPress()
-                                        .testTag("mobile_lookup_google_signin_btn")
-                                ) {
-                                    if (isLoading) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(20.dp),
-                                            strokeWidth = 2.2.dp,
-                                            color = MaterialTheme.colorScheme.onPrimary
-                                        )
-                                        Spacer(modifier = Modifier.width(10.dp))
-                                        Text("अकाउंट खोजा जा रहा है...", fontWeight = FontWeight.Bold)
-                                    } else {
-                                        Text("मोबाइल से साइन इन जारी रखें", fontWeight = FontWeight.Bold)
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(10.dp))
-
-                                OutlinedButton(
-                                    onClick = {
-                                        errorMessage = null
+                                        otpInput = ""
                                         isLoading = true
                                         sendPhoneOtp(
                                             context = context,
-                                            rawPhone = phoneInput,
+                                            rawPhone = normalized,
                                             resendToken = null,
                                             scope = scope,
                                             onCodeSent = { vId, token ->
                                                 isLoading = false
+                                                inAppChallenge = null
                                                 verificationId = vId
                                                 resendToken = token
                                                 resendCooldownSec = 30
@@ -521,6 +418,12 @@ fun GoogleAuthScreen(
                                                 isLoading = false
                                                 onAuthSuccess()
                                             },
+                                            onInAppOtpFallback = { challenge ->
+                                                isLoading = false
+                                                verificationId = null
+                                                inAppChallenge = challenge
+                                                resendCooldownSec = 20
+                                            },
                                             onError = { err ->
                                                 isLoading = false
                                                 errorMessage = err
@@ -528,41 +431,113 @@ fun GoogleAuthScreen(
                                         )
                                     },
                                     enabled = !isLoading && phoneInput.isNotBlank(),
-                                    shape = RoundedCornerShape(14.dp),
-                                    border = BorderStroke(1.dp, ext.safe.copy(alpha = 0.45f)),
+                                    shape = RoundedCornerShape(16.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(48.dp)
+                                        .height(52.dp)
                                         .bouncyPress()
                                         .testTag("send_otp_button")
                                 ) {
-                                    Icon(Icons.Rounded.Sms, contentDescription = null, tint = ext.safe, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("SMS OTP भेजें (Firebase Phone Auth)", color = ext.safe, fontWeight = FontWeight.SemiBold)
+                                    if (isLoading) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(20.dp),
+                                            strokeWidth = 2.2.dp,
+                                            color = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Text("6-Digit OTP तैयार हो रहा है...", fontWeight = FontWeight.Bold)
+                                    } else {
+                                        Icon(Icons.Rounded.Sms, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("6-Digit OTP भेजें (बिना Email)", fontWeight = FontWeight.Bold)
+                                    }
                                 }
 
-                                Spacer(modifier = Modifier.height(4.dp))
+                                Spacer(modifier = Modifier.height(6.dp))
                                 Text(
-                                    text = "SMS OTP के लिए Firebase Console में Phone Auth चालू होना आवश्यक है",
+                                    text = "Email अनिवार्य नहीं है — आप चाहें तो बाद में Accounts / Profile से Email जोड़ सकते हैं",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = ext.subtleText,
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier.fillMaxWidth()
                                 )
                             } else {
-                                val formattedTarget = normalizePhoneForOtp(phoneInput) ?: phoneInput
+                                val formattedTarget = inAppChallenge?.phoneNumber
+                                    ?: normalizePhoneForOtp(phoneInput)
+                                    ?: phoneInput
+
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
                                     color = ext.safeContainer,
+                                    border = BorderStroke(1.dp, ext.safe.copy(alpha = 0.45f)),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text(
-                                        text = "6-अंकों का OTP भेजा गया: $formattedTarget",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = ext.safe,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                                    )
+                                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                        Text(
+                                            text = if (inAppChallenge?.isSimulatedLocalVerification == true) {
+                                                "LOCAL / SIMULATED VERIFICATION • वास्तविक SIM सत्यापन नहीं"
+                                            } else {
+                                                "ScamLens by Ritesh Technology • OTP सत्यापन"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (inAppChallenge?.isSimulatedLocalVerification == true) ext.suspicious else ext.safe,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Spacer(modifier = Modifier.height(3.dp))
+                                        val challenge = inAppChallenge
+                                        if (challenge != null) {
+                                            Text(
+                                                text = challenge.noticeMessage,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = MaterialTheme.colorScheme.surface,
+                                                border = BorderStroke(1.dp, ext.safe.copy(alpha = 0.65f)),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("in_app_otp_banner")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    Column {
+                                                        Text(
+                                                            text = "$formattedTarget के लिए OTP",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = ext.subtleText
+                                                        )
+                                                        Text(
+                                                            text = "नीचे यह 6-अंकों का कोड दर्ज करें",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = ext.safe
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = challenge.code,
+                                                        style = MaterialTheme.typography.titleLarge,
+                                                        color = ext.safe,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        letterSpacing = 3.sp,
+                                                        modifier = Modifier.testTag("in_app_otp_code_value")
+                                                    )
+                                                }
+                                            }
+                                        } else {
+                                            Text(
+                                                text = "6-अंकों का SMS OTP भेजा गया: $formattedTarget",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = ext.safe,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
                                 }
 
                                 Spacer(modifier = Modifier.height(12.dp))
@@ -592,22 +567,33 @@ fun GoogleAuthScreen(
 
                                 Button(
                                     onClick = {
-                                        val vId = verificationId ?: return@Button
                                         errorMessage = null
-                                        isLoading = true
-                                        verifyPhoneOtpCode(
-                                            verificationId = vId,
-                                            otpCode = otpInput,
-                                            scope = scope,
-                                            onSuccess = {
-                                                isLoading = false
-                                                onAuthSuccess()
-                                            },
-                                            onError = { err ->
-                                                isLoading = false
-                                                errorMessage = err
-                                            }
-                                        )
+                                        val vId = verificationId
+                                        val challenge = inAppChallenge
+                                        if (vId != null) {
+                                            isLoading = true
+                                            verifyPhoneOtpCode(
+                                                verificationId = vId,
+                                                otpCode = otpInput,
+                                                scope = scope,
+                                                onSuccess = {
+                                                    isLoading = false
+                                                    onAuthSuccess()
+                                                },
+                                                onError = { err ->
+                                                    isLoading = false
+                                                    errorMessage = err
+                                                }
+                                            )
+                                        } else if (challenge != null) {
+                                            verifyInAppOtp(challenge, otpInput)
+                                                .onSuccess { verifiedNumber ->
+                                                    onMobileSessionSignedIn(verifiedNumber)
+                                                }
+                                                .onFailure { err ->
+                                                    errorMessage = err.message ?: "OTP गलत है — कृपया जांचें"
+                                                }
+                                        }
                                     },
                                     enabled = !isLoading && otpInput.length == 6,
                                     shape = RoundedCornerShape(16.dp),
@@ -640,6 +626,7 @@ fun GoogleAuthScreen(
                                     TextButton(
                                         onClick = {
                                             verificationId = null
+                                            inAppChallenge = null
                                             otpInput = ""
                                             errorMessage = null
                                         },
@@ -652,27 +639,54 @@ fun GoogleAuthScreen(
                                     TextButton(
                                         onClick = {
                                             errorMessage = null
-                                            isLoading = true
-                                            sendPhoneOtp(
-                                                context = context,
-                                                rawPhone = phoneInput,
-                                                resendToken = resendToken,
-                                                scope = scope,
-                                                onCodeSent = { vId, token ->
-                                                    isLoading = false
-                                                    verificationId = vId
-                                                    resendToken = token
-                                                    resendCooldownSec = 30
-                                                },
-                                                onAutoVerified = {
-                                                    isLoading = false
-                                                    onAuthSuccess()
-                                                },
-                                                onError = { err ->
-                                                    isLoading = false
-                                                    errorMessage = err
+                                            otpInput = ""
+                                            val validation = validateMobileForOtp(phoneInput)
+                                            val normalized = when (validation) {
+                                                is PhoneValidationResult.Valid -> validation.normalizedE164
+                                                is PhoneValidationResult.Rejected -> {
+                                                    errorMessage = validation.reason
+                                                    return@TextButton
                                                 }
-                                            )
+                                            }
+                                            if (inAppChallenge != null && resendToken == null) {
+                                                val refreshed = createInAppOtpChallenge(
+                                                    normalizedPhone = normalized,
+                                                    reasonNotice = inAppChallenge?.noticeMessage
+                                                        ?: "स्थानीय / सिमुलेटेड वेरिफिकेशन: नया 6-अंकों का स्थानीय OTP जारी किया गया है (यह असली SIM कैरियर सत्यापन नहीं है)।"
+                                                )
+                                                WelcomeMessageNotifier.showInAppOtpNotification(context, normalized, refreshed.code)
+                                                inAppChallenge = refreshed
+                                                resendCooldownSec = 20
+                                            } else {
+                                                isLoading = true
+                                                sendPhoneOtp(
+                                                    context = context,
+                                                    rawPhone = normalized,
+                                                    resendToken = resendToken,
+                                                    scope = scope,
+                                                    onCodeSent = { vId, token ->
+                                                        isLoading = false
+                                                        inAppChallenge = null
+                                                        verificationId = vId
+                                                        resendToken = token
+                                                        resendCooldownSec = 30
+                                                    },
+                                                    onAutoVerified = {
+                                                        isLoading = false
+                                                        onAuthSuccess()
+                                                    },
+                                                    onInAppOtpFallback = { fallback ->
+                                                        isLoading = false
+                                                        verificationId = null
+                                                        inAppChallenge = fallback
+                                                        resendCooldownSec = 20
+                                                    },
+                                                    onError = { err ->
+                                                        isLoading = false
+                                                        errorMessage = err
+                                                    }
+                                                )
+                                            }
                                         },
                                         enabled = !isLoading && resendCooldownSec == 0,
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
@@ -684,62 +698,21 @@ fun GoogleAuthScreen(
                                 }
                             }
 
-                            if (!errorMessage.isNullOrBlank()) {
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Button(
-                                    onClick = {
-                                        onPreserveMobileDraft(phoneInput)
-                                        errorMessage = null
-                                        isLoading = true
-                                        launchInteractiveGoogleSignIn(
-                                            context = context,
-                                            credentialManager = credentialManager,
-                                            scope = scope,
-                                            onAuthSuccess = {
-                                                isLoading = false
-                                                onAuthSuccess()
-                                            },
-                                            onAuthCancelled = {
-                                                isLoading = false
-                                            },
-                                            onAuthError = { msg ->
-                                                isLoading = false
-                                                errorMessage = msg
-                                            }
-                                        )
-                                    },
-                                    enabled = !isLoading,
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                        .bouncyPress()
-                                        .testTag("fallback_email_sign_in_btn")
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.Email,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("अभी Email से साइन इन करें", fontWeight = FontWeight.Bold)
-                                }
-                            }
-
                             Spacer(modifier = Modifier.height(10.dp))
                             OutlinedButton(
                                 onClick = {
                                     errorMessage = null
                                     verificationId = null
+                                    inAppChallenge = null
                                     otpInput = ""
-                                    authMode = AuthScreenMode.EMAIL_PRIMARY
+                                    authMode = AuthScreenMode.CHOOSER
                                 },
                                 enabled = !isLoading,
                                 shape = RoundedCornerShape(14.dp),
                                 border = BorderStroke(1.dp, ext.glassBorder),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(48.dp)
+                                    .heightIn(min = 48.dp)
                                     .bouncyPress()
                                     .testTag("back_to_email_login_btn")
                             ) {
@@ -749,7 +722,7 @@ fun GoogleAuthScreen(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Email से साइन इन पर वापस जाएं")
+                                Text("साइन इन विकल्पों पर वापस जाएं")
                             }
                         }
                     }
@@ -869,7 +842,7 @@ fun MobileOnboardingScreen(
                     singleLine = true,
                     leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
                     label = { Text("आपका नाम (Display Name)") },
-                    placeholder = { Text("रक्षित", color = ext.subtleText) },
+                    placeholder = { Text("अपना पूरा नाम लिखें", color = ext.subtleText) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("onboarding_name_input"),
@@ -944,258 +917,6 @@ fun MobileOnboardingScreen(
                         .height(46.dp)
                         .bouncyPress()
                         .testTag("switch_google_account_onboarding_btn")
-                ) {
-                    Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("दूसरा अकाउंट चुनें")
-                }
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-            RiteshTechnologyBioFooter()
-        }
-    }
-}
-
-/**
- * Safe Fallback Prompt shown after Mobile + OTP Sign-In ONLY when no linked Email ID
- * was found automatically for that mobile number.
- */
-@Composable
-fun EmailLinkOnboardingScreen(
-    verifiedPhone: String,
-    defaultDisplayName: String,
-    isSubmitting: Boolean,
-    errorMessage: String?,
-    onSubmitEmail: (email: String, displayName: String) -> Unit,
-    onSwitchAccount: () -> Unit,
-    onClearError: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val ext = LocalScamLensColors.current
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
-
-    var emailInput by remember { mutableStateOf("") }
-    var displayName by remember(defaultDisplayName) { mutableStateOf(defaultDisplayName) }
-    var isLinkingGoogle by remember { mutableStateOf(false) }
-    var localError by remember { mutableStateOf<String?>(null) }
-
-    val combinedError = localError ?: errorMessage
-
-    val bgGradient = Brush.verticalGradient(
-        listOf(
-            MaterialTheme.colorScheme.background,
-            MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-            MaterialTheme.colorScheme.background
-        )
-    )
-
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(bgGradient)
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .imePadding(),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = 520.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            ScamLensLogoMark(size = 64.dp)
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(
-                text = "Email ID जोड़ें",
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onBackground,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = "आपके मोबाइल नंबर से कोई Email ID जुड़ी नहीं मिली — प्रोफ़ाइल पूरी करने के लिए Google Email लिंक करें या Email दर्ज करें",
-                style = MaterialTheme.typography.bodyMedium,
-                color = ext.subtleText,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            GlassCard(accentBorderColor = ext.safe.copy(alpha = 0.5f)) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = ext.safeContainer,
-                    border = BorderStroke(1.dp, ext.safe.copy(alpha = 0.35f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.VerifiedUser,
-                            contentDescription = null,
-                            tint = ext.safe,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "OTP Verified Mobile Number",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = ext.safe,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = verifiedPhone,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                OutlinedButton(
-                    onClick = {
-                        localError = null
-                        onClearError()
-                        isLinkingGoogle = true
-                        linkGoogleEmailToCurrentUser(
-                            context = context,
-                            credentialManager = credentialManager,
-                            scope = scope,
-                            onLinked = { linkedEmail, googleName ->
-                                isLinkingGoogle = false
-                                val chosenName = displayName.ifBlank { googleName }
-                                onSubmitEmail(linkedEmail, chosenName)
-                            },
-                            onCancelled = {
-                                isLinkingGoogle = false
-                            },
-                            onError = { err ->
-                                isLinkingGoogle = false
-                                localError = err
-                            }
-                        )
-                    },
-                    enabled = !isSubmitting && !isLinkingGoogle,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, ext.safe.copy(alpha = 0.55f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .bouncyPress()
-                        .testTag("link_google_email_btn")
-                ) {
-                    if (isLinkingGoogle) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Google Email जोड़ा जा रहा है...", color = ext.safe)
-                    } else {
-                        Icon(Icons.Rounded.Email, contentDescription = null, tint = ext.safe, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Verified Google Email लिंक करें", color = ext.safe, fontWeight = FontWeight.Bold)
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-                HorizontalDivider(color = ext.glassBorder)
-                Spacer(modifier = Modifier.height(12.dp))
-
-                OutlinedTextField(
-                    value = displayName,
-                    onValueChange = {
-                        displayName = it
-                        localError = null
-                        onClearError()
-                    },
-                    singleLine = true,
-                    leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
-                    label = { Text("आपका नाम (Display Name)") },
-                    placeholder = { Text("रक्षित", color = ext.subtleText) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("onboarding_email_name_input"),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = ext.glassBorder
-                    )
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                OutlinedTextField(
-                    value = emailInput,
-                    onValueChange = {
-                        emailInput = it
-                        localError = null
-                        onClearError()
-                    },
-                    singleLine = true,
-                    leadingIcon = { Icon(Icons.Rounded.Email, contentDescription = null) },
-                    label = { Text("Email ID दर्ज करें") },
-                    placeholder = { Text("name@gmail.com", color = ext.subtleText) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("onboarding_email_input"),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = ext.glassBorder
-                    )
-                )
-
-                AuthErrorBanner(errorMessage = combinedError, topSpacing = 10)
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                Button(
-                    onClick = { onSubmitEmail(emailInput, displayName) },
-                    enabled = !isSubmitting && !isLinkingGoogle,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                        .bouncyPress()
-                        .testTag("onboarding_email_submit_btn")
-                ) {
-                    if (isSubmitting) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text("प्रोफ़ाइल सेव हो रही है...", fontWeight = FontWeight.Bold)
-                    } else {
-                        Text("प्रोफ़ाइल सेव करें", fontWeight = FontWeight.Bold)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                OutlinedButton(
-                    onClick = onSwitchAccount,
-                    enabled = !isSubmitting && !isLinkingGoogle,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, ext.glassBorder),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(46.dp)
-                        .bouncyPress()
-                        .testTag("switch_account_email_onboarding_btn")
                 ) {
                     Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))

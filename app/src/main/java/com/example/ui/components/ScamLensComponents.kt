@@ -1,6 +1,11 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -14,6 +19,10 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -93,8 +102,58 @@ import com.example.model.QuickCheckTab
 import com.example.model.ScanResult
 import com.example.model.VerdictLevel
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalScamLensColors
 import kotlinx.coroutines.delay
+
+val AppleEaseOutCubic = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
+fun bottomToTopScreenEnter(durationMillis: Int = 360): EnterTransition =
+    slideInVertically(
+        animationSpec = tween(durationMillis = durationMillis, easing = AppleEaseOutCubic)
+    ) { fullHeight -> (fullHeight * 0.14f).toInt().coerceAtLeast(88) } +
+        fadeIn(animationSpec = tween(durationMillis = (durationMillis * 0.65f).toInt()))
+
+fun fullSheetBottomToTopEnter(): EnterTransition =
+    slideInVertically(
+        animationSpec = spring(
+            dampingRatio = 0.86f,
+            stiffness = Spring.StiffnessMediumLow
+        )
+    ) { fullHeight -> fullHeight } +
+        fadeIn(animationSpec = tween(durationMillis = 220, easing = AppleEaseOutCubic))
+
+fun fullSheetTopToBottomExit(): ExitTransition =
+    slideOutVertically(
+        animationSpec = tween(durationMillis = 260, easing = FastOutLinearInEasing)
+    ) { fullHeight -> fullHeight } +
+        fadeOut(animationSpec = tween(durationMillis = 180))
+
+@Composable
+fun BottomToTopReveal(
+    modifier: Modifier = Modifier,
+    delayMillis: Int = 0,
+    offsetPx: Float = 44f,
+    content: @Composable () -> Unit
+) {
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        if (delayMillis > 0) delay(delayMillis.toLong())
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 380, easing = AppleEaseOutCubic)
+        )
+    }
+    Box(
+        modifier = modifier.graphicsLayer {
+            val p = progress.value
+            alpha = p
+            translationY = (1f - p) * offsetPx
+        }
+    ) {
+        content()
+    }
+}
 
 /**
  * Apple/iOS-grade spring press micro-interaction that never blocks clicks or scroll gestures.
@@ -133,25 +192,31 @@ fun ScamLensLogoMark(
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
+    val fillBrush = remember(primary, secondary) {
+        Brush.linearGradient(listOf(primary.copy(alpha = 0.28f), secondary.copy(alpha = 0.18f)))
+    }
+    val strokeBrush = remember(primary, secondary) {
+        Brush.linearGradient(listOf(primary, secondary))
+    }
+    val shieldPath = remember { Path() }
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
-        val shieldPath = Path().apply {
-            moveTo(w * 0.5f, h * 0.06f)
-            lineTo(w * 0.90f, h * 0.22f)
-            lineTo(w * 0.86f, h * 0.56f)
-            quadraticTo(w * 0.80f, h * 0.82f, w * 0.5f, h * 0.94f)
-            quadraticTo(w * 0.20f, h * 0.82f, w * 0.14f, h * 0.56f)
-            lineTo(w * 0.10f, h * 0.22f)
-            close()
-        }
+        shieldPath.reset()
+        shieldPath.moveTo(w * 0.5f, h * 0.06f)
+        shieldPath.lineTo(w * 0.90f, h * 0.22f)
+        shieldPath.lineTo(w * 0.86f, h * 0.56f)
+        shieldPath.quadraticTo(w * 0.80f, h * 0.82f, w * 0.5f, h * 0.94f)
+        shieldPath.quadraticTo(w * 0.20f, h * 0.82f, w * 0.14f, h * 0.56f)
+        shieldPath.lineTo(w * 0.10f, h * 0.22f)
+        shieldPath.close()
         drawPath(
             path = shieldPath,
-            brush = Brush.linearGradient(listOf(primary.copy(alpha = 0.28f), secondary.copy(alpha = 0.18f)))
+            brush = fillBrush
         )
         drawPath(
             path = shieldPath,
-            brush = Brush.linearGradient(listOf(primary, secondary)),
+            brush = strokeBrush,
             style = Stroke(width = w * 0.065f)
         )
         val center = Offset(w * 0.48f, h * 0.48f)
@@ -178,37 +243,81 @@ fun ScamLensLogoMark(
 }
 
 /**
- * Clean header bar with custom ScamLens mark and title only (AI/Rule Mode top badge removed).
+ * Clean header bar with custom ScamLens mark, "LATEST TECHNOLOGY", creator badge, and Menu button.
  */
 @Composable
 fun ScamLensHeaderBar(
+    onMenuClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val ext = LocalScamLensColors.current
+    val strings = LocalAppStrings.current
     Row(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Start
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.weight(1f)
         ) {
             ScamLensLogoMark(size = 38.dp)
             Column {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "ScamLens",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surfaceVariant
+                    ) {
+                        Text(
+                            text = "by Ritesh Technology",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                            color = ext.subtleText,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
                 Text(
-                    text = "ScamLens",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "THREAT INTELLIGENCE",
+                    text = strings.headerTagline,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                     letterSpacing = 1.4.sp
                 )
+            }
+        }
+
+        if (onMenuClick != null) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                border = BorderStroke(1.dp, ext.glassBorder)
+            ) {
+                IconButton(
+                    onClick = onMenuClick,
+                    modifier = Modifier
+                        .bouncyPress(0.92f)
+                        .testTag("header_menu_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Menu,
+                        contentDescription = "Open ScamLens Menu",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
             }
         }
     }
@@ -223,6 +332,7 @@ fun GlassCard(
 ) {
     val ext = LocalScamLensColors.current
     val borderColor = accentBorderColor ?: ext.glassBorder
+    val strokeWidth = if (ext.highContrastBorders) 1.6.dp else 1.dp
     val shape = RoundedCornerShape(22.dp)
 
     if (onClick != null) {
@@ -231,7 +341,7 @@ fun GlassCard(
             modifier = modifier.fillMaxWidth().bouncyPress(0.985f),
             shape = shape,
             colors = CardDefaults.cardColors(containerColor = ext.glassCard),
-            border = BorderStroke(1.dp, borderColor),
+            border = BorderStroke(strokeWidth, borderColor),
             elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
         ) {
             Column(
@@ -244,7 +354,7 @@ fun GlassCard(
             modifier = modifier.fillMaxWidth(),
             shape = shape,
             colors = CardDefaults.cardColors(containerColor = ext.glassCard),
-            border = BorderStroke(1.dp, borderColor),
+            border = BorderStroke(strokeWidth, borderColor),
             elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
         ) {
             Column(
@@ -262,6 +372,7 @@ fun ProtectionScoreRing(
     ringSize: Dp = 112.dp
 ) {
     val ext = LocalScamLensColors.current
+    val strings = LocalAppStrings.current
     val animatedScore by animateIntAsState(
         targetValue = score,
         animationSpec = tween(durationMillis = 800, easing = FastOutSlowInEasing),
@@ -317,7 +428,7 @@ fun ProtectionScoreRing(
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = if (score >= 70) "SAFE" else "ALERT",
+                text = if (score >= 70) strings.safeLabel else strings.alertLabel,
                 style = MaterialTheme.typography.labelSmall,
                 color = ringColor,
                 fontWeight = FontWeight.Bold
@@ -336,6 +447,7 @@ fun ScanResultCard(
     modifier: Modifier = Modifier
 ) {
     val ext = LocalScamLensColors.current
+    val strings = LocalAppStrings.current
     val accentColor = when (result.verdict) {
         VerdictLevel.SAFE -> ext.safe
         VerdictLevel.SUSPICIOUS -> ext.suspicious
@@ -509,7 +621,7 @@ fun ScanResultCard(
         Spacer(modifier = Modifier.height(12.dp))
 
         Text(
-            text = "DETECTED SIGNALS & RED FLAGS",
+            text = strings.detectedSignalsHeader,
             style = MaterialTheme.typography.labelSmall,
             color = ext.subtleText
         )
@@ -556,7 +668,7 @@ fun ScanResultCard(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "AI सलाह (सही कदम)",
+                        text = strings.aiAdviceHeader,
                         style = MaterialTheme.typography.labelLarge,
                         color = accentColor,
                         fontWeight = FontWeight.Bold
@@ -593,7 +705,7 @@ fun ScanResultCard(
                     modifier = Modifier.size(17.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Copy Report", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(strings.copyReportBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
 
             Button(
@@ -615,7 +727,7 @@ fun ScanResultCard(
                     modifier = Modifier.size(17.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Share Alert", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(strings.shareAlertBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
 
@@ -639,7 +751,7 @@ fun ScanResultCard(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "AI सहायक से इस बारे में पूछें",
+                    text = strings.askIntelligentAiBtn,
                     color = MaterialTheme.colorScheme.secondary
                 )
             }
@@ -659,6 +771,7 @@ fun QuickNumberUpiCard(
     modifier: Modifier = Modifier
 ) {
     val ext = LocalScamLensColors.current
+    val strings = LocalAppStrings.current
     GlassCard(modifier = modifier) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -676,12 +789,12 @@ fun QuickNumberUpiCard(
                 )
                 Column {
                     Text(
-                        text = "नंबर / UPI जांच",
+                        text = strings.quickCheckTitle,
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Spam caller या fake UPI handle चेक करें",
+                        text = strings.quickCheckSubtitle,
                         style = MaterialTheme.typography.bodyMedium,
                         color = ext.subtleText
                     )
@@ -713,7 +826,7 @@ fun QuickNumberUpiCard(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
-                            text = tab.label,
+                            text = strings.quickTabLabel(tab),
                             style = MaterialTheme.typography.labelLarge,
                             color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                             fontWeight = FontWeight.SemiBold
@@ -766,7 +879,7 @@ fun QuickNumberUpiCard(
                         color = MaterialTheme.colorScheme.onPrimary
                     )
                 } else {
-                    Text("जांचें", fontWeight = FontWeight.Bold)
+                    Text(strings.quickCheckBtn, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -780,7 +893,7 @@ fun QuickNumberUpiCard(
                 modifier = Modifier.bouncyPress().testTag("sample_phone_chip")
             ) {
                 Text(
-                    text = "टेस्ट: +91 7099887766",
+                    text = "${strings.testChipPrefix} +91 7099887766",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
@@ -793,7 +906,7 @@ fun QuickNumberUpiCard(
                 modifier = Modifier.bouncyPress().testTag("sample_upi_chip")
             ) {
                 Text(
-                    text = "टेस्ट: cashback@ybl",
+                    text = "${strings.testChipPrefix} cashback@ybl",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
@@ -808,9 +921,16 @@ fun SplashOverlay(
     visible: Boolean,
     onTimeout: () -> Unit
 ) {
+    val logoRise = remember { Animatable(0f) }
+
     LaunchedEffect(visible) {
         if (visible) {
-            delay(480L)
+            logoRise.snapTo(0f)
+            logoRise.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 520, easing = AppleEaseOutCubic)
+            )
+            delay(360L)
             onTimeout()
         }
     }
@@ -818,22 +938,37 @@ fun SplashOverlay(
     AnimatedVisibility(
         visible = visible,
         enter = fadeIn(animationSpec = tween(160)),
-        exit = fadeOut(animationSpec = tween(220))
+        exit = fadeOut(animationSpec = tween(260, easing = AppleEaseOutCubic))
     ) {
-        val bgGradient = Brush.verticalGradient(
-            listOf(
-                MaterialTheme.colorScheme.background,
-                MaterialTheme.colorScheme.surface
+        val bgColor = MaterialTheme.colorScheme.background
+        val surfaceColor = MaterialTheme.colorScheme.surface
+        val bgGradient = remember(bgColor, surfaceColor) {
+            Brush.verticalGradient(
+                listOf(
+                    Color(0xFF000000),
+                    bgColor,
+                    surfaceColor
+                )
             )
-        )
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(bgGradient),
             contentAlignment = Alignment.Center
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                ScamLensLogoMark(size = 88.dp)
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.graphicsLayer {
+                    val p = logoRise.value
+                    alpha = p
+                    translationY = (1f - p) * 140f
+                    val s = 0.88f + (0.12f * p)
+                    scaleX = s
+                    scaleY = s
+                }
+            ) {
+                ScamLensLogoMark(size = 92.dp)
                 Spacer(modifier = Modifier.height(16.dp))
                 Text(
                     text = "ScamLens",
@@ -842,16 +977,22 @@ fun SplashOverlay(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "THREAT INTELLIGENCE",
+                    text = "LATEST TECHNOLOGY",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                     letterSpacing = 2.4.sp
                 )
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "by Ritesh Technology",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = LocalScamLensColors.current.subtleText
+                )
                 Spacer(modifier = Modifier.height(16.dp))
                 Text(
-                    text = "AI सुरक्षा सक्रिय हो रही है...",
+                    text = "ScamLens technology AI सक्रिय हो रहा है...",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = LocalScamLensColors.current.subtleText
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f)
                 )
             }
         }
@@ -966,7 +1107,7 @@ fun EngagingScanAnimationCard(
                         color = ext.safeContainer
                     ) {
                         Text(
-                            text = "DEEP SCAN ACTIVE",
+                            text = LocalAppStrings.current.deepScanActive,
                             style = MaterialTheme.typography.labelSmall,
                             color = ext.safe,
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)

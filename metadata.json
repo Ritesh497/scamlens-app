@@ -1,6 +1,6 @@
 {
   "name": "ScamLens",
-  "description": "AI Threat Intelligence & Scam Detection Android app with Gemini contextual analysis, heuristic fallback, QR/UPI/number checks, and bilingual Hinglish/Hindi guidance.",
+  "description": "AI Threat Intelligence & Scam Detection Android app by Ritesh Technology with ScamLens technology AI contextual analysis, local protection engine, QR/UPI/number checks, and live Hindi/English/Hinglish guidance.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

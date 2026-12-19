@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -53,6 +54,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -76,7 +78,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.model.ChatMessage
 import com.example.model.ScanResult
+import com.example.ui.components.BottomToTopReveal
 import com.example.ui.components.ScanResultCard
+import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalScamLensColors
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
@@ -88,11 +92,15 @@ import java.util.concurrent.Executors
 @Composable
 fun AssistantDrawerModal(
     userName: String,
+    folderTitle: String = "New Chat",
+    isReadOnlyArchive: Boolean = false,
     lockedScan: ScanResult? = null,
     messages: List<ChatMessage>,
     isTyping: Boolean,
     onClearScanFocus: () -> Unit = {},
     onSendMessage: (String) -> Unit,
+    onRetryLastMessage: () -> Unit = {},
+    onStartFreshChat: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     BackHandler { onDismiss() }
@@ -100,6 +108,7 @@ fun AssistantDrawerModal(
     var input by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
     val ext = LocalScamLensColors.current
+    val strings = LocalAppStrings.current
 
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
@@ -112,46 +121,79 @@ fun AssistantDrawerModal(
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 18.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+        BottomToTopReveal(offsetPx = 44f) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 18.dp)
             ) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_ai_guardian_1797076303778),
-                        contentDescription = "ScamLens AI Assistant",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape)
-                    )
-                    Column {
-                        Text(
-                            text = "ScamLens सहायक ($userName)",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontWeight = FontWeight.Bold
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_ai_guardian_1797076303778),
+                            contentDescription = "ScamLens technology AI",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape)
                         )
-                        Text(
-                            text = "Gemini AI • Scam & Cyber-Safety",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ext.safe
-                        )
+                        Column {
+                            val headerTitle = if (userName.isNotBlank()) {
+                                "ScamLens technology AI ($userName)"
+                            } else {
+                                "ScamLens technology AI"
+                            }
+                            Text(
+                                text = headerTitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "$folderTitle • by Ritesh Technology",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ext.safe
+                            )
+                        }
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close assistant")
                     }
                 }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Close assistant")
+
+            if (isReadOnlyArchive) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "सेव किया गया फ़ोल्डर (History)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = onStartFreshChat) {
+                            Text("New Chat", fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
 
@@ -265,7 +307,7 @@ fun AssistantDrawerModal(
                                             modifier = Modifier.size(16.dp),
                                             strokeWidth = 2.dp
                                         )
-                                        Text("सोच रहा हूँ...", style = MaterialTheme.typography.bodyMedium)
+                                        Text(strings.assistantThinking, style = MaterialTheme.typography.bodyMedium)
                                     }
                                 } else {
                                     Text(
@@ -278,10 +320,21 @@ fun AssistantDrawerModal(
                                 if (msg.isRuleFallback) {
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
-                                        text = "• Rule Mode Guidance",
+                                        text = "• Local Shield Mode",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = ext.suspicious
                                     )
+                                }
+                                if (msg.isError && !isReadOnlyArchive) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    TextButton(
+                                        onClick = onRetryLastMessage,
+                                        modifier = Modifier.testTag("assistant_retry_btn")
+                                    ) {
+                                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("पुनः प्रयास करें (Retry)")
+                                    }
                                 }
                             }
                         }
@@ -289,43 +342,46 @@ fun AssistantDrawerModal(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            if (!isReadOnlyArchive) {
+                Spacer(modifier = Modifier.height(12.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    placeholder = { Text("कुछ भी पूछें... (Hindi / Hinglish)", color = ext.subtleText) },
-                    singleLine = true,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("assistant_chat_input"),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = ext.glassBorder
-                    )
-                )
-                Button(
-                    onClick = {
-                        if (input.isNotBlank()) {
-                            val toSend = input
-                            input = ""
-                            onSendMessage(toSend)
-                        }
-                    },
-                    enabled = !isTyping && input.isNotBlank(),
-                    modifier = Modifier
-                        .size(52.dp)
-                        .testTag("assistant_send_button"),
-                    shape = RoundedCornerShape(16.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send")
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = { input = it },
+                        placeholder = { Text(strings.assistantPlaceholder, color = ext.subtleText) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("assistant_chat_input"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = ext.glassBorder
+                        )
+                    )
+                    Button(
+                        onClick = {
+                            if (input.isNotBlank()) {
+                                val toSend = input
+                                input = ""
+                                onSendMessage(toSend)
+                            }
+                        },
+                        enabled = !isTyping && input.isNotBlank(),
+                        modifier = Modifier
+                            .size(52.dp)
+                            .testTag("assistant_send_button"),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send")
+                    }
                 }
+            }
             }
         }
     }
@@ -592,17 +648,19 @@ fun ScanDetailModal(
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 22.dp)
-        ) {
-            ScanResultCard(
-                result = result,
-                onCopyReport = onCopyReport,
-                onShareReport = onShareReport
-            )
+        BottomToTopReveal(offsetPx = 44f) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 22.dp)
+            ) {
+                ScanResultCard(
+                    result = result,
+                    onCopyReport = onCopyReport,
+                    onShareReport = onShareReport
+                )
+            }
         }
     }
 }

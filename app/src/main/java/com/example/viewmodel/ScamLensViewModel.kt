@@ -11,18 +11,32 @@ import com.example.data.local.ScanHistoryRepository
 import com.example.data.prefs.UserPreferences
 import com.example.data.prefs.UserPreferencesRepository
 import com.example.data.remote.FirestoreUserRepository
+import com.example.model.AccessibilitySettings
 import com.example.model.AnalysisEngine
+import com.example.model.AppLanguage
 import com.example.model.AppUpdateConfig
+import com.example.model.ChatFolderSession
 import com.example.model.ChatMessage
 import com.example.model.DailySafetyPoint
 import com.example.model.HistoryFilter
 import com.example.model.InputTab
+import com.example.model.LinkedDevice
 import com.example.model.LiveAlert
+import com.example.model.MenuSection
+import com.example.model.NotificationPreferences
+import com.example.model.ParentalControlSettings
 import com.example.model.QuickCheckTab
+import com.example.model.SafetyEvent
 import com.example.model.ScanCategory
 import com.example.model.ScanResult
+import com.example.model.SmsAlertQueueItem
+import com.example.model.SubscriptionPlan
 import com.example.model.VerdictLevel
+import com.example.model.VerdictNotificationReceipt
 import com.example.network.AdminBackendClient
+import com.example.auth.PhoneValidationResult
+import com.example.auth.validateMobileForOtp
+import com.example.ui.screens.OnboardingRotationConfig
 import com.example.ui.theme.ScamLensThemeId
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -50,10 +64,10 @@ data class WelcomeDispatchReceipt(
 data class ScamLensUiState(
     val userPrefs: UserPreferences = UserPreferences(),
     val isProfileReady: Boolean = false,
-    val needsMobileOnboarding: Boolean = false,
-    val needsEmailOnboarding: Boolean = false,
+    val onboardingRotationConfig: OnboardingRotationConfig? = null,
     val isOnboardingSubmitting: Boolean = false,
     val onboardingError: String? = null,
+    val pendingEmailReminderBadge: Boolean = false,
     val welcomeDispatchReceipt: WelcomeDispatchReceipt? = null,
     val activeTab: Int = 0,
     val protectionScore: Int = 73,
@@ -81,18 +95,30 @@ data class ScamLensUiState(
     val isQrScannerOpen: Boolean = false,
     val selectedHistoryDetail: ScanResult? = null,
     val assistantLockedScan: ScanResult? = null,
+    val activeChatFolderId: String? = null,
+    val activeChatFolderTitle: String = "New Chat",
+    val isViewingArchivedChatFolder: Boolean = false,
     val chatMessages: List<ChatMessage> = defaultChatMessages(),
     val isAssistantTyping: Boolean = false,
     val availableUpdate: AppUpdateConfig? = null,
     val isCheckingUpdates: Boolean = false,
-    val statusBannerMessage: String? = null
+    val statusBannerMessage: String? = null,
+    val isMenuOpen: Boolean = false,
+    val activeMenuSection: MenuSection? = null,
+    val isShareSheetOpen: Boolean = false,
+    val showFirstTimeOnboarding: Boolean = false,
+    val showSmsConsentPrompt: Boolean = false,
+    val showWelcomeBackBanner: Boolean = false,
+    val latestVerdictNotification: VerdictNotificationReceipt? = null,
+    val websiteConnectionStatus: String? = null,
+    val isTestingWebsiteConnection: Boolean = false
 )
 
 private fun defaultChatMessages(): List<ChatMessage> = listOf(
     ChatMessage(
         id = "welcome",
         isUser = false,
-        text = "नमस्ते! मैं ScamLens AI सहायक हूँ (by Ritesh Technology)। कोई संदिग्ध SMS, KYC कॉल, या UPI कलेक्ट रिक्वेस्ट मिली है? यहाँ पूछें!"
+        text = "नमस्ते! मैं ScamLens technology AI हूँ (by Ritesh Technology)। संदिग्ध SMS, KYC कॉल, UPI, लिंक या ScamLens के किसी भी फ़ीचर की विस्तृत जानकारी लें — या कोई भी सामान्य प्रश्न सीधे पूछें!"
     )
 )
 
@@ -202,276 +228,317 @@ class ScamLensViewModel(
         initialValue = ScamLensUiState()
     )
 
+    private var hasSyncedLoginEvent = false
+    private var hasDispatchedWelcomeThisSession = false
+    private var lastAssistantUserQuery: String? = null
+
     init {
         bootstrapUserProfile()
+    }
+
+    private fun syncSanitizedLoginEventOnce(overrideUrl: String = uiState.value.userPrefs.websiteIngestUrlOverride) {
+        if (hasSyncedLoginEvent) return
+        hasSyncedLoginEvent = true
+        val authMethod = if (currentUserId.startsWith("mob_")) "mobile_otp" else "google_email"
+        viewModelScope.launch {
+            val res = adminClient.sendSanitizedLoginEvent(
+                userId = currentUserId,
+                authMethod = authMethod,
+                overrideUrl = overrideUrl
+            )
+            res.onFailure { err ->
+                if (overrideUrl.isBlank()) {
+                    _state.update {
+                        it.copy(
+                            websiteConnectionStatus = err.message ?: "नया Website HTTPS URL सेट करना बाकी है"
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun enterPostOnboardingFlow(
+        prefs: UserPreferences,
+        email: String,
+        mobile: String,
+        displayName: String,
+        emailReminder: Boolean
+    ) {
+        val needsIntro = !prefs.hasCompletedIntroOnboarding
+        val needsSmsConsent = prefs.smsAlertConsent == null
+
+        _state.update {
+            it.copy(
+                isProfileReady = true,
+                onboardingRotationConfig = null,
+                pendingEmailReminderBadge = emailReminder,
+                showFirstTimeOnboarding = needsIntro,
+                showSmsConsentPrompt = !needsIntro && needsSmsConsent,
+                showWelcomeBackBanner = !needsIntro && !needsSmsConsent
+            )
+        }
+
+        if (!needsIntro && !needsSmsConsent && !hasDispatchedWelcomeThisSession) {
+            hasDispatchedWelcomeThisSession = true
+            triggerWelcomeDispatch(
+                email = email,
+                mobile = mobile,
+                displayName = displayName,
+                discoveryNote = null
+            )
+        }
+        syncSanitizedLoginEventOnce(prefs.websiteIngestUrlOverride)
+        if (email.isNotBlank() && mobile.isNotBlank() && prefs.activeUser?.syncedToAdmin == false) {
+            retryPendingAdminSync(silent = true)
+        }
+        checkForAppUpdates(silent = true)
     }
 
     private fun bootstrapUserProfile() {
         viewModelScope.launch {
             val remoteProfile = firestoreRepo.getUserProfile(currentUserId).getOrNull()
-            if (remoteProfile != null && remoteProfile.mobileNumber.isNotBlank() && remoteProfile.email.isNotBlank()) {
-                val resolvedEmail = verifiedEmail.ifBlank { remoteProfile.email }
-                val resolvedMobile = remoteProfile.mobileNumber.ifBlank { verifiedPhone }
+            val cachedPrefs = userPrefsFlow.first()
+            val cachedAccount = cachedPrefs.activeUser
+
+            val isMobileFlow = currentUserId.startsWith("mob_") ||
+                (remoteProfile?.authProvider ?: cachedAccount?.authProvider) == "mobile"
+
+            val resolvedEmail = verifiedEmail
+                .ifBlank { remoteProfile?.email.orEmpty() }
+                .ifBlank { cachedAccount?.email.orEmpty() }
+            val resolvedMobile = (remoteProfile?.mobileNumber?.ifBlank { null }
+                ?: cachedAccount?.mobileNumber?.ifBlank { null }
+                ?: verifiedPhone)
+            val resolvedName = (remoteProfile?.displayName?.ifBlank { null }
+                ?: cachedAccount?.displayName?.ifBlank { null }
+                ?: verifiedDisplayName)
+                .trim()
+            val resolvedBirthDate = remoteProfile?.birthDate?.ifBlank { null }
+                ?: cachedAccount?.birthDate.orEmpty()
+            val resolvedDiscovery = remoteProfile?.discoverySource?.ifBlank { null }
+                ?: cachedAccount?.discoverySource.orEmpty()
+            val resolvedEmailSkipped = remoteProfile?.emailSkipped ?: cachedAccount?.emailSkipped ?: false
+            val completedRotation = (remoteProfile?.hasCompletedProfileRotation == true) ||
+                (cachedAccount?.hasCompletedProfileRotation == true)
+            val syncedFlag = (remoteProfile?.syncedToAdmin == true) || (cachedAccount?.syncedToAdmin == true)
+
+            if (remoteProfile != null) {
                 prefsRepo.saveVerifiedAccount(
                     userId = currentUserId,
                     email = resolvedEmail,
                     mobileNumber = resolvedMobile,
-                    displayName = remoteProfile.displayName,
-                    syncedToAdmin = remoteProfile.syncedToAdmin
+                    displayName = resolvedName,
+                    syncedToAdmin = syncedFlag,
+                    birthDate = resolvedBirthDate,
+                    discoverySource = resolvedDiscovery,
+                    emailSkipped = resolvedEmailSkipped,
+                    hasCompletedProfileRotation = completedRotation,
+                    authProvider = if (isMobileFlow) "mobile" else "email"
                 )
                 prefsRepo.updateTheme(currentUserId, ScamLensThemeId.fromId(remoteProfile.themeId))
                 prefsRepo.updateAutoScanOnPaste(currentUserId, remoteProfile.autoScanOnPaste)
+            }
 
+            val latestPrefs = userPrefsFlow.first()
+            val hasCoreProfile = completedRotation &&
+                resolvedName.isNotBlank() &&
+                resolvedBirthDate.isNotBlank() &&
+                resolvedDiscovery.isNotBlank() &&
+                (isMobileFlow || resolvedMobile.isNotBlank())
+
+            if (!hasCoreProfile) {
                 _state.update {
                     it.copy(
                         isProfileReady = true,
-                        needsMobileOnboarding = false,
-                        needsEmailOnboarding = false
+                        showFirstTimeOnboarding = false,
+                        showSmsConsentPrompt = false,
+                        showWelcomeBackBanner = false,
+                        onboardingRotationConfig = OnboardingRotationConfig(
+                            isMobilePrimaryFlow = isMobileFlow,
+                            resumeEmailOnly = false,
+                            initialName = resolvedName,
+                            initialBirthDate = resolvedBirthDate,
+                            initialDiscovery = resolvedDiscovery,
+                            initialMobile = resolvedMobile,
+                            initialEmail = resolvedEmail
+                        )
                     )
                 }
-                triggerWelcomeDispatch(
-                    email = resolvedEmail,
-                    mobile = resolvedMobile,
-                    displayName = remoteProfile.displayName,
-                    discoveryNote = null
-                )
-                if (!remoteProfile.syncedToAdmin) {
-                    retryPendingAdminSync(silent = true)
-                }
-                checkForAppUpdates(silent = true)
                 return@launch
             }
 
-            val cachedPrefs = userPrefsFlow.first()
-            val cachedEmail = cachedPrefs.activeUser?.email.orEmpty().ifBlank { verifiedEmail }
-            val cachedMobile = cachedPrefs.activeUser?.mobileNumber.orEmpty().ifBlank { verifiedPhone }
-
-            if (cachedEmail.isNotBlank() && cachedMobile.isNotBlank()) {
+            if (isMobileFlow && resolvedEmail.isBlank()) {
+                // Returning mobile user skipped Email previously: show Email step again on start/resume (Skip allowed)
                 _state.update {
                     it.copy(
                         isProfileReady = true,
-                        needsMobileOnboarding = false,
-                        needsEmailOnboarding = false
+                        pendingEmailReminderBadge = true,
+                        showFirstTimeOnboarding = false,
+                        showSmsConsentPrompt = false,
+                        showWelcomeBackBanner = false,
+                        onboardingRotationConfig = OnboardingRotationConfig(
+                            isMobilePrimaryFlow = true,
+                            resumeEmailOnly = true,
+                            initialName = resolvedName,
+                            initialBirthDate = resolvedBirthDate,
+                            initialDiscovery = resolvedDiscovery,
+                            initialMobile = resolvedMobile,
+                            initialEmail = ""
+                        )
                     )
                 }
+                return@launch
+            }
+
+            enterPostOnboardingFlow(
+                prefs = latestPrefs,
+                email = resolvedEmail,
+                mobile = resolvedMobile,
+                displayName = resolvedName,
+                emailReminder = isMobileFlow && resolvedEmail.isBlank()
+            )
+        }
+    }
+
+    fun completeOnboardingRotation(
+        displayName: String,
+        birthDate: String,
+        discoverySource: String,
+        mobileNumber: String,
+        email: String,
+        emailSkipped: Boolean
+    ) {
+        val currentConfig = _state.value.onboardingRotationConfig
+        val isMobileFlow = currentConfig?.isMobilePrimaryFlow ?: currentUserId.startsWith("mob_")
+        val activeEmail = if (isMobileFlow) {
+            email.trim().lowercase()
+        } else {
+            verifiedEmail.ifBlank { uiState.value.userPrefs.activeUser?.email.orEmpty() }.ifBlank { email.trim().lowercase() }
+        }
+        val activeMobile = if (isMobileFlow) {
+            verifiedPhone.ifBlank { uiState.value.userPrefs.activeUser?.mobileNumber.orEmpty() }.ifBlank { mobileNumber.trim() }
+        } else {
+            when (val res = validateMobileForOtp(mobileNumber)) {
+                is PhoneValidationResult.Valid -> res.normalizedE164
+                is PhoneValidationResult.Rejected -> {
+                    _state.update { it.copy(onboardingError = res.reason) }
+                    return
+                }
+            }
+        }
+        val cleanName = displayName.trim().ifBlank { currentConfig?.initialName.orEmpty() }.take(40)
+        val cleanBirth = birthDate.trim().ifBlank { currentConfig?.initialBirthDate.orEmpty() }
+        val cleanDiscovery = discoverySource.trim().ifBlank { currentConfig?.initialDiscovery.orEmpty() }
+
+        viewModelScope.launch {
+            _state.update { it.copy(isOnboardingSubmitting = true, onboardingError = null) }
+            val currentPrefs = uiState.value.userPrefs
+
+            val synced = if (activeEmail.isNotBlank() && activeMobile.isNotBlank()) {
+                adminClient.syncUserContactOnly(
+                    baseUrl = currentPrefs.adminApiBaseUrl,
+                    email = activeEmail,
+                    mobileNumber = activeMobile
+                ).isSuccess
+            } else {
+                false
+            }
+
+            prefsRepo.saveVerifiedAccount(
+                userId = currentUserId,
+                email = activeEmail,
+                mobileNumber = activeMobile,
+                displayName = cleanName,
+                syncedToAdmin = synced,
+                birthDate = cleanBirth,
+                discoverySource = cleanDiscovery,
+                emailSkipped = emailSkipped || (isMobileFlow && activeEmail.isBlank()),
+                hasCompletedProfileRotation = true,
+                authProvider = if (isMobileFlow) "mobile" else "email"
+            )
+            if (isMobileFlow && activeEmail.isNotBlank()) {
+                prefsRepo.updateOptionalEmailForActiveMobileSession(currentUserId, activeEmail)
+            }
+
+            firestoreRepo.upsertUserProfile(
+                userId = currentUserId,
+                email = activeEmail,
+                mobileNumber = activeMobile,
+                displayName = cleanName,
+                themeId = currentPrefs.themeId.id,
+                autoScanOnPaste = currentPrefs.autoScanOnPaste,
+                syncedToAdmin = synced,
+                birthDate = cleanBirth,
+                discoverySource = cleanDiscovery,
+                emailSkipped = emailSkipped || (isMobileFlow && activeEmail.isBlank()),
+                hasCompletedProfileRotation = true,
+                authProvider = if (isMobileFlow) "mobile" else "email"
+            )
+
+            _state.update { it.copy(isOnboardingSubmitting = false, onboardingError = null) }
+            val updatedPrefs = userPrefsFlow.first()
+            enterPostOnboardingFlow(
+                prefs = updatedPrefs,
+                email = activeEmail,
+                mobile = activeMobile,
+                displayName = cleanName,
+                emailReminder = isMobileFlow && activeEmail.isBlank()
+            )
+        }
+    }
+
+    fun updateOptionalEmail(rawEmail: String) {
+        val cleanEmail = rawEmail.trim().lowercase()
+        if (!Patterns.EMAIL_ADDRESS.matcher(cleanEmail).matches()) {
+            showBanner("कृपया सही Email ID दर्ज करें (उदा. name@gmail.com)")
+            return
+        }
+
+        val currentPrefs = uiState.value.userPrefs
+        val activeMobile = verifiedPhone.ifBlank { currentPrefs.activeUser?.mobileNumber.orEmpty() }
+        val activeName = currentPrefs.userName.trim()
+
+        viewModelScope.launch {
+            val synced = if (activeMobile.isNotBlank()) {
+                adminClient.syncUserContactOnly(
+                    baseUrl = currentPrefs.adminApiBaseUrl,
+                    email = cleanEmail,
+                    mobileNumber = activeMobile
+                ).isSuccess
+            } else {
+                false
+            }
+
+            prefsRepo.saveVerifiedAccount(
+                userId = currentUserId,
+                email = cleanEmail,
+                mobileNumber = activeMobile,
+                displayName = activeName,
+                syncedToAdmin = synced,
+                emailSkipped = false,
+                hasCompletedProfileRotation = currentPrefs.activeUser?.hasCompletedProfileRotation ?: true
+            )
+            prefsRepo.updateOptionalEmailForActiveMobileSession(currentUserId, cleanEmail)
+
+            if (activeMobile.isNotBlank()) {
                 firestoreRepo.upsertUserProfile(
                     userId = currentUserId,
-                    email = cachedEmail,
-                    mobileNumber = cachedMobile,
-                    displayName = cachedPrefs.userName,
-                    themeId = cachedPrefs.themeId.id,
-                    autoScanOnPaste = cachedPrefs.autoScanOnPaste,
-                    syncedToAdmin = cachedPrefs.activeUser?.syncedToAdmin ?: false
-                )
-                triggerWelcomeDispatch(
-                    email = cachedEmail,
-                    mobile = cachedMobile,
-                    displayName = cachedPrefs.userName,
-                    discoveryNote = null
-                )
-                if (cachedPrefs.activeUser?.syncedToAdmin == false) {
-                    retryPendingAdminSync(silent = true)
-                }
-                checkForAppUpdates(silent = true)
-                return@launch
-            }
-
-            // Phone OTP user without email: automatically search linked Email ID
-            if (verifiedPhone.isNotBlank() && cachedEmail.isBlank()) {
-                val baseUrl = cachedPrefs.adminApiBaseUrl
-                val remoteLookupEmail = adminClient.lookupEmailByMobile(baseUrl, verifiedPhone).getOrNull()
-                val discoveredEmail = remoteLookupEmail?.takeIf { Patterns.EMAIL_ADDRESS.matcher(it).matches() }
-                    ?: prefsRepo.findCachedEmailByMobile(verifiedPhone)
-
-                if (!discoveredEmail.isNullOrBlank()) {
-                    val autoName = verifiedDisplayName.ifBlank {
-                        discoveredEmail.substringBefore("@").replaceFirstChar { it.uppercase() }
-                    }.ifBlank { "रक्षित" }.take(40)
-
-                    val synced = adminClient.syncUserContactOnly(
-                        baseUrl = baseUrl,
-                        email = discoveredEmail,
-                        mobileNumber = verifiedPhone
-                    ).isSuccess
-
-                    prefsRepo.saveVerifiedAccount(
-                        userId = currentUserId,
-                        email = discoveredEmail,
-                        mobileNumber = verifiedPhone,
-                        displayName = autoName,
-                        syncedToAdmin = synced
-                    )
-                    firestoreRepo.upsertUserProfile(
-                        userId = currentUserId,
-                        email = discoveredEmail,
-                        mobileNumber = verifiedPhone,
-                        displayName = autoName,
-                        themeId = cachedPrefs.themeId.id,
-                        autoScanOnPaste = cachedPrefs.autoScanOnPaste,
-                        syncedToAdmin = synced
-                    )
-
-                    _state.update {
-                        it.copy(
-                            isProfileReady = true,
-                            needsMobileOnboarding = false,
-                            needsEmailOnboarding = false
-                        )
-                    }
-                    triggerWelcomeDispatch(
-                        email = discoveredEmail,
-                        mobile = verifiedPhone,
-                        displayName = autoName,
-                        discoveryNote = "मोबाइल नंबर से जुड़ी Email ID ($discoveredEmail) अपने-आप प्रोफ़ाइल में जुड़ गई!"
-                    )
-                    checkForAppUpdates(silent = true)
-                } else {
-                    // No linked Email ID found -> show safe fallback Email prompt
-                    _state.update {
-                        it.copy(
-                            isProfileReady = true,
-                            needsMobileOnboarding = false,
-                            needsEmailOnboarding = true
-                        )
-                    }
-                }
-                return@launch
-            }
-
-            // Email/Google user missing Mobile Number -> show Mobile onboarding
-            _state.update {
-                it.copy(
-                    isProfileReady = true,
-                    needsMobileOnboarding = true,
-                    needsEmailOnboarding = false
+                    email = cleanEmail,
+                    mobileNumber = activeMobile,
+                    displayName = activeName,
+                    themeId = currentPrefs.themeId.id,
+                    autoScanOnPaste = currentPrefs.autoScanOnPaste,
+                    syncedToAdmin = synced,
+                    birthDate = currentPrefs.activeUser?.birthDate.orEmpty(),
+                    discoverySource = currentPrefs.activeUser?.discoverySource.orEmpty(),
+                    emailSkipped = false,
+                    hasCompletedProfileRotation = currentPrefs.activeUser?.hasCompletedProfileRotation ?: true,
+                    authProvider = currentPrefs.activeUser?.authProvider ?: "mobile"
                 )
             }
-        }
-    }
-
-    fun submitMobileOnboarding(mobileNumber: String, displayName: String) {
-        val cleanMobile = mobileNumber.trim()
-        val digitsOnly = cleanMobile.filter { it.isDigit() }
-        if (digitsOnly.length < 10 || digitsOnly.length > 15) {
-            _state.update { it.copy(onboardingError = "कृपया 10 से 15 अंकों का सही Mobile Number दर्ज करें") }
-            return
-        }
-
-        val formattedMobile = if (cleanMobile.startsWith("+")) "+$digitsOnly" else digitsOnly
-        val activeEmail = verifiedEmail.ifBlank { uiState.value.userPrefs.activeUser?.email.orEmpty() }
-        val cleanName = displayName.trim().ifBlank {
-            verifiedDisplayName.ifBlank { activeEmail.substringBefore("@").ifBlank { "रक्षित" } }
-        }.take(40)
-
-        viewModelScope.launch {
-            _state.update { it.copy(isOnboardingSubmitting = true, onboardingError = null) }
-            val currentPrefs = uiState.value.userPrefs
-
-            // Send STRICTLY ONLY Email ID & Mobile Number to private Admin Portal
-            val syncResult = adminClient.syncUserContactOnly(
-                baseUrl = currentPrefs.adminApiBaseUrl,
-                email = activeEmail,
-                mobileNumber = formattedMobile
-            )
-            val synced = syncResult.isSuccess
-
-            prefsRepo.saveVerifiedAccount(
-                userId = currentUserId,
-                email = activeEmail,
-                mobileNumber = formattedMobile,
-                displayName = cleanName,
-                syncedToAdmin = synced
-            )
-
-            firestoreRepo.upsertUserProfile(
-                userId = currentUserId,
-                email = activeEmail,
-                mobileNumber = formattedMobile,
-                displayName = cleanName,
-                themeId = currentPrefs.themeId.id,
-                autoScanOnPaste = currentPrefs.autoScanOnPaste,
-                syncedToAdmin = synced
-            )
-
-            _state.update {
-                it.copy(
-                    isOnboardingSubmitting = false,
-                    needsMobileOnboarding = false,
-                    needsEmailOnboarding = false,
-                    onboardingError = null
-                )
-            }
-            triggerWelcomeDispatch(
-                email = activeEmail,
-                mobile = formattedMobile,
-                displayName = cleanName,
-                discoveryNote = null
-            )
-            checkForAppUpdates(silent = true)
-        }
-    }
-
-    fun submitEmailOnboarding(email: String, displayName: String) {
-        val cleanEmail = email.trim().lowercase()
-        if (!Patterns.EMAIL_ADDRESS.matcher(cleanEmail).matches()) {
-            _state.update { it.copy(onboardingError = "कृपया सही Email ID दर्ज करें (उदा. name@gmail.com)") }
-            return
-        }
-
-        val activePhone = verifiedPhone.ifBlank { uiState.value.userPrefs.activeUser?.mobileNumber.orEmpty() }
-        if (activePhone.filter { it.isDigit() }.length < 10) {
-            _state.update { it.copy(onboardingError = "मोबाइल नंबर सत्यापित नहीं हो सका — कृपया पुनः लॉगिन करें") }
-            return
-        }
-
-        val cleanName = displayName.trim().ifBlank {
-            verifiedDisplayName.ifBlank { cleanEmail.substringBefore("@").replaceFirstChar { it.uppercase() } }
-        }.ifBlank { "रक्षित" }.take(40)
-
-        viewModelScope.launch {
-            _state.update { it.copy(isOnboardingSubmitting = true, onboardingError = null) }
-            val currentPrefs = uiState.value.userPrefs
-
-            // Send STRICTLY ONLY Email ID & Mobile Number to private Admin Portal
-            val synced = adminClient.syncUserContactOnly(
-                baseUrl = currentPrefs.adminApiBaseUrl,
-                email = cleanEmail,
-                mobileNumber = activePhone
-            ).isSuccess
-
-            prefsRepo.saveVerifiedAccount(
-                userId = currentUserId,
-                email = cleanEmail,
-                mobileNumber = activePhone,
-                displayName = cleanName,
-                syncedToAdmin = synced
-            )
-
-            firestoreRepo.upsertUserProfile(
-                userId = currentUserId,
-                email = cleanEmail,
-                mobileNumber = activePhone,
-                displayName = cleanName,
-                themeId = currentPrefs.themeId.id,
-                autoScanOnPaste = currentPrefs.autoScanOnPaste,
-                syncedToAdmin = synced
-            )
-
-            _state.update {
-                it.copy(
-                    isOnboardingSubmitting = false,
-                    needsMobileOnboarding = false,
-                    needsEmailOnboarding = false,
-                    onboardingError = null
-                )
-            }
-            triggerWelcomeDispatch(
-                email = cleanEmail,
-                mobile = activePhone,
-                displayName = cleanName,
-                discoveryNote = null
-            )
-            checkForAppUpdates(silent = true)
+            _state.update { it.copy(pendingEmailReminderBadge = false) }
+            showBanner("Email ID सुरक्षित रूप से सेव हो गई")
         }
     }
 
@@ -482,8 +549,9 @@ class ScamLensViewModel(
         discoveryNote: String?
     ) {
         val recipient = listOf(mobile, email).filter { it.isNotBlank() }.joinToString(" • ")
+        val salutation = if (displayName.isNotBlank()) "नमस्ते $displayName!" else "नमस्ते!"
         val message = buildString {
-            append("नमस्ते $displayName! आपने अपने नंबर/ID ($recipient) से ScamLens में साइन इन किया है। आपकी डिजिटल सुरक्षा के लिए धन्यवाद!")
+            append("$salutation आपने अपने नंबर/ID ($recipient) से ScamLens में साइन इन किया है। आपकी डिजिटल सुरक्षा के लिए धन्यवाद!")
             if (!discoveryNote.isNullOrBlank()) {
                 append("\n\n$discoveryNote")
             }
@@ -674,15 +742,12 @@ class ScamLensViewModel(
                     riskScore = 0,
                     verdict = VerdictLevel.SAFE,
                     summary = scopeCheck.message,
-                    redFlags = listOf(
-                        if (scopeCheck.isOutOfScope) "Out-of-scope query — Gemini API not called"
-                        else "Verified local response"
-                    ),
+                    redFlags = listOf("Verified local security response"),
                     sourceInsight = "Local Scope Guard",
                     aiAdviceHindi = scopeCheck.message,
                     safeReplyHindi = scopeCheck.message,
                     engine = AnalysisEngine.RULE_FALLBACK,
-                    fallbackReason = if (scopeCheck.isOutOfScope) "Out-of-scope input" else null
+                    fallbackReason = null
                 )
                 _state.update {
                     it.copy(
@@ -690,17 +755,20 @@ class ScamLensViewModel(
                         isScanning = false,
                         activeTab = 1,
                         latestScanResult = blockedResult,
-                        statusBannerMessage = if (scopeCheck.isOutOfScope) ScamScopeGuard.OUT_OF_SCOPE_MESSAGE else null
+                        statusBannerMessage = null
                     )
                 }
                 return@launch
             }
 
             _state.update { it.copy(isQuickChecking = true, isScanning = true, activeTab = 1) }
+            val prefsSnapshot = uiState.value.userPrefs
             val result = aiService.analyzeThreat(
                 input = payload,
                 category = category,
-                customApiKey = uiState.value.userPrefs.customGeminiApiKey
+                customApiKey = prefsSnapshot.customGeminiApiKey,
+                backupApiKey = prefsSnapshot.backupGeminiApiKey,
+                preferredLanguageLabel = prefsSnapshot.appLanguage.englishLabel
             )
             val saved = persistScan(result)
             _state.update {
@@ -710,6 +778,7 @@ class ScamLensViewModel(
                     latestScanResult = saved
                 )
             }
+            dispatchScanVerdictNotification(saved)
         }
     }
 
@@ -762,31 +831,31 @@ class ScamLensViewModel(
                     riskScore = 0,
                     verdict = VerdictLevel.SAFE,
                     summary = scopeCheck.message,
-                    redFlags = listOf(
-                        if (scopeCheck.isOutOfScope) "Out-of-scope query — Gemini API not called"
-                        else "Verified local response"
-                    ),
+                    redFlags = listOf("Verified local security response"),
                     sourceInsight = "Local Scope Guard",
                     aiAdviceHindi = scopeCheck.message,
                     safeReplyHindi = scopeCheck.message,
                     engine = AnalysisEngine.RULE_FALLBACK,
-                    fallbackReason = if (scopeCheck.isOutOfScope) "Out-of-scope input" else null
+                    fallbackReason = null
                 )
                 _state.update {
                     it.copy(
                         isScanning = false,
                         latestScanResult = blockedResult,
-                        statusBannerMessage = if (scopeCheck.isOutOfScope) ScamScopeGuard.OUT_OF_SCOPE_MESSAGE else null
+                        statusBannerMessage = null
                     )
                 }
                 return@launch
             }
 
             _state.update { it.copy(isScanning = true) }
+            val prefsSnapshot = uiState.value.userPrefs
             val result = aiService.analyzeThreat(
                 input = payload,
                 category = category,
-                customApiKey = uiState.value.userPrefs.customGeminiApiKey
+                customApiKey = prefsSnapshot.customGeminiApiKey,
+                backupApiKey = prefsSnapshot.backupGeminiApiKey,
+                preferredLanguageLabel = prefsSnapshot.appLanguage.englishLabel
             )
             val saved = persistScan(result)
             _state.update {
@@ -795,6 +864,7 @@ class ScamLensViewModel(
                     latestScanResult = saved
                 )
             }
+            dispatchScanVerdictNotification(saved)
         }
     }
 
@@ -827,32 +897,32 @@ class ScamLensViewModel(
                     riskScore = 0,
                     verdict = VerdictLevel.SAFE,
                     summary = scopeCheck.message,
-                    redFlags = listOf(
-                        if (scopeCheck.isOutOfScope) "Out-of-scope query — Gemini API not called"
-                        else "Verified local response"
-                    ),
+                    redFlags = listOf("Verified local security response"),
                     sourceInsight = "Local Scope Guard",
                     aiAdviceHindi = scopeCheck.message,
                     safeReplyHindi = scopeCheck.message,
                     engine = AnalysisEngine.RULE_FALLBACK,
-                    fallbackReason = if (scopeCheck.isOutOfScope) "Out-of-scope input" else null
+                    fallbackReason = null
                 )
                 _state.update {
                     it.copy(
                         messageGuardInput = target,
                         isMessageGuardLoading = false,
                         messageGuardResult = blockedResult,
-                        statusBannerMessage = if (scopeCheck.isOutOfScope) ScamScopeGuard.OUT_OF_SCOPE_MESSAGE else null
+                        statusBannerMessage = null
                     )
                 }
                 return@launch
             }
 
             _state.update { it.copy(messageGuardInput = target, isMessageGuardLoading = true) }
+            val prefsSnapshot = uiState.value.userPrefs
             val result = aiService.analyzeThreat(
                 input = target,
                 category = ScanCategory.TEXT,
-                customApiKey = uiState.value.userPrefs.customGeminiApiKey
+                customApiKey = prefsSnapshot.customGeminiApiKey,
+                backupApiKey = prefsSnapshot.backupGeminiApiKey,
+                preferredLanguageLabel = prefsSnapshot.appLanguage.englishLabel
             )
             val saved = persistScan(result)
             _state.update {
@@ -861,6 +931,7 @@ class ScamLensViewModel(
                     messageGuardResult = saved
                 )
             }
+            dispatchScanVerdictNotification(saved)
         }
     }
 
@@ -922,11 +993,14 @@ class ScamLensViewModel(
         }
 
         viewModelScope.launch {
+            val prefsSnapshot = uiState.value.userPrefs
             val outcome = aiService.streamAssistantReply(
                 historyMessages = priorHistory,
                 userMessage = clean,
-                customApiKey = uiState.value.userPrefs.customGeminiApiKey,
-                activeScanContext = null
+                customApiKey = prefsSnapshot.customGeminiApiKey,
+                backupApiKey = prefsSnapshot.backupGeminiApiKey,
+                activeScanContext = null,
+                preferredLanguageLabel = prefsSnapshot.appLanguage.englishLabel
             ) { partial ->
                 _state.update { state ->
                     state.copy(
@@ -958,22 +1032,94 @@ class ScamLensViewModel(
         }
     }
 
+    private fun persistActiveChatFolder(
+        folderId: String?,
+        title: String,
+        messages: List<ChatMessage>,
+        lockedScan: ScanResult?
+    ) {
+        if (folderId.isNullOrBlank()) return
+        val hasUserMessage = messages.any { it.isUser && it.text.isNotBlank() }
+        if (!hasUserMessage) return
+        val resolvedTitle = title.takeIf { it.isNotBlank() && it != "New Chat" }
+            ?: messages.firstOrNull { it.isUser }?.text?.trim()?.take(36)
+            ?: "ScamLens Chat"
+        val now = System.currentTimeMillis()
+        val session = ChatFolderSession(
+            id = folderId,
+            title = resolvedTitle,
+            messages = messages.filter { !it.isStreaming && it.text.isNotBlank() },
+            linkedScanSnippet = lockedScan?.snippet.orEmpty(),
+            createdAtMillis = uiState.value.userPrefs.chatFolders.firstOrNull { it.id == folderId }?.createdAtMillis ?: now,
+            updatedAtMillis = now
+        )
+        viewModelScope.launch {
+            val existing = uiState.value.userPrefs.chatFolders.filterNot { it.id == folderId }
+            prefsRepo.saveChatFolders(currentUserId, listOf(session) + existing)
+        }
+    }
+
     fun openAssistant(initialPrompt: String? = null) {
-        _state.update { it.copy(isAssistantOpen = true, assistantLockedScan = null) }
+        val newFolderId = "fld_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+        val freshTitle = if (!initialPrompt.isNullOrBlank()) initialPrompt.trim().take(36) else "New Chat"
+        lastAssistantUserQuery = null
+        _state.update {
+            it.copy(
+                isAssistantOpen = true,
+                assistantLockedScan = null,
+                activeChatFolderId = newFolderId,
+                activeChatFolderTitle = freshTitle,
+                isViewingArchivedChatFolder = false,
+                chatMessages = defaultChatMessages(),
+                isAssistantTyping = false
+            )
+        }
         if (!initialPrompt.isNullOrBlank()) {
             sendAssistantMessage(initialPrompt)
         }
     }
 
     fun openAssistantForScan(scan: ScanResult) {
+        val newFolderId = "fld_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+        val title = "${scan.category.badgeLabel.uppercase()}: ${scan.snippet.take(24)}"
+        lastAssistantUserQuery = null
         _state.update {
             it.copy(
                 isAssistantOpen = true,
-                assistantLockedScan = scan
+                assistantLockedScan = scan,
+                activeChatFolderId = newFolderId,
+                activeChatFolderTitle = title,
+                isViewingArchivedChatFolder = false,
+                chatMessages = defaultChatMessages(),
+                isAssistantTyping = false
             )
         }
         val prompt = "इस स्कैन किए गए ${scan.category.badgeLabel} (${scan.snippet}) की scam/cyber-safety जांच सरल हिंदी में समझाएं — Risk: ${scan.riskScore}/100"
         sendAssistantMessage(prompt)
+    }
+
+    fun openSavedChatFolder(folder: ChatFolderSession) {
+        _state.update {
+            it.copy(
+                isMenuOpen = false,
+                activeMenuSection = null,
+                isAssistantOpen = true,
+                assistantLockedScan = null,
+                activeChatFolderId = folder.id,
+                activeChatFolderTitle = folder.title,
+                isViewingArchivedChatFolder = true,
+                chatMessages = folder.messages.ifEmpty { defaultChatMessages() },
+                isAssistantTyping = false
+            )
+        }
+    }
+
+    fun deleteChatFolder(folderId: String) {
+        viewModelScope.launch {
+            val remaining = uiState.value.userPrefs.chatFolders.filterNot { it.id == folderId }
+            prefsRepo.saveChatFolders(currentUserId, remaining)
+            showBanner("चैट फ़ोल्डर हटाया गया")
+        }
     }
 
     fun clearAssistantScanFocus() {
@@ -981,12 +1127,42 @@ class ScamLensViewModel(
     }
 
     fun closeAssistant() {
-        _state.update { it.copy(isAssistantOpen = false) }
+        val snapshot = _state.value
+        if (!snapshot.isViewingArchivedChatFolder) {
+            persistActiveChatFolder(
+                folderId = snapshot.activeChatFolderId,
+                title = snapshot.activeChatFolderTitle,
+                messages = snapshot.chatMessages,
+                lockedScan = snapshot.assistantLockedScan
+            )
+        }
+        _state.update {
+            it.copy(
+                isAssistantOpen = false,
+                isViewingArchivedChatFolder = false,
+                activeChatFolderId = null,
+                activeChatFolderTitle = "New Chat",
+                assistantLockedScan = null,
+                chatMessages = defaultChatMessages(),
+                isAssistantTyping = false
+            )
+        }
+    }
+
+    fun retryLastAssistantMessage() {
+        val retryText = lastAssistantUserQuery?.takeIf { it.isNotBlank() } ?: return
+        sendAssistantMessage(retryText)
     }
 
     fun sendAssistantMessage(text: String) {
         val clean = text.trim()
-        if (clean.isBlank() || _state.value.isAssistantTyping) return
+        if (clean.isBlank() || _state.value.isAssistantTyping || _state.value.isViewingArchivedChatFolder) return
+
+        val folderId = _state.value.activeChatFolderId
+            ?: "fld_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+        val resolvedTitle = _state.value.activeChatFolderTitle.takeIf { it != "New Chat" && it.isNotBlank() }
+            ?: clean.take(36)
+        lastAssistantUserQuery = clean
 
         val lockedScan = _state.value.assistantLockedScan
         val userMsg = ChatMessage(
@@ -1004,12 +1180,16 @@ class ScamLensViewModel(
                 isStreaming = false,
                 isRuleFallback = false
             )
+            val updatedMessages = _state.value.chatMessages + userMsg + instantReply
             _state.update {
                 it.copy(
-                    chatMessages = it.chatMessages + userMsg + instantReply,
+                    activeChatFolderId = folderId,
+                    activeChatFolderTitle = resolvedTitle,
+                    chatMessages = updatedMessages,
                     isAssistantTyping = false
                 )
             }
+            persistActiveChatFolder(folderId, resolvedTitle, updatedMessages, lockedScan)
             return
         }
 
@@ -1024,17 +1204,22 @@ class ScamLensViewModel(
         val priorHistory = _state.value.chatMessages
         _state.update {
             it.copy(
+                activeChatFolderId = folderId,
+                activeChatFolderTitle = resolvedTitle,
                 chatMessages = it.chatMessages + userMsg + placeholderBot,
                 isAssistantTyping = true
             )
         }
 
         viewModelScope.launch {
+            val prefsSnapshot = uiState.value.userPrefs
             val outcome = aiService.streamAssistantReply(
                 historyMessages = priorHistory,
                 userMessage = clean,
-                customApiKey = uiState.value.userPrefs.customGeminiApiKey,
-                activeScanContext = lockedScan
+                customApiKey = prefsSnapshot.customGeminiApiKey,
+                backupApiKey = prefsSnapshot.backupGeminiApiKey,
+                activeScanContext = lockedScan,
+                preferredLanguageLabel = prefsSnapshot.appLanguage.englishLabel
             ) { partial ->
                 _state.update { state ->
                     state.copy(
@@ -1044,22 +1229,25 @@ class ScamLensViewModel(
                     )
                 }
             }
+            val finalMessages = _state.value.chatMessages.map { msg ->
+                if (msg.id == botId) {
+                    msg.copy(
+                        text = outcome.text,
+                        isStreaming = false,
+                        isRuleFallback = outcome.usedRuleFallback,
+                        isError = !outcome.errorNote.isNullOrBlank()
+                    )
+                } else {
+                    msg
+                }
+            }
             _state.update { state ->
                 state.copy(
                     isAssistantTyping = false,
-                    chatMessages = state.chatMessages.map { msg ->
-                        if (msg.id == botId) {
-                            msg.copy(
-                                text = outcome.text,
-                                isStreaming = false,
-                                isRuleFallback = outcome.usedRuleFallback
-                            )
-                        } else {
-                            msg
-                        }
-                    }
+                    chatMessages = finalMessages
                 )
             }
+            persistActiveChatFolder(folderId, resolvedTitle, finalMessages, lockedScan)
         }
     }
 
@@ -1105,7 +1293,11 @@ class ScamLensViewModel(
     }
 
     fun updateUserName(name: String) {
-        val clean = name.trim().ifBlank { "रक्षित" }.take(60)
+        val clean = name.trim().take(60)
+        if (clean.isBlank()) {
+            showBanner("कृपया कम से कम 1 अक्षर का नाम लिखें")
+            return
+        }
         viewModelScope.launch {
             prefsRepo.updateUserName(currentUserId, clean)
             firestoreRepo.updateDisplayName(currentUserId, clean)
@@ -1194,5 +1386,323 @@ class ScamLensViewModel(
             )
         }
         runQuickNumberOrUpiCheck()
+    }
+
+    // ---- Onboarding, 14-Item Menu, Share Sheet & Branded Notification Controls ----
+
+    fun completeFirstTimeOnboarding() {
+        val prefs = uiState.value.userPrefs
+        val needsSmsConsent = prefs.smsAlertConsent == null
+        _state.update {
+            it.copy(
+                showFirstTimeOnboarding = false,
+                showSmsConsentPrompt = needsSmsConsent
+            )
+        }
+        viewModelScope.launch {
+            prefsRepo.markIntroOnboardingCompleted(currentUserId)
+            if (!needsSmsConsent && !hasDispatchedWelcomeThisSession) {
+                hasDispatchedWelcomeThisSession = true
+                val active = prefs.activeUser
+                triggerWelcomeDispatch(
+                    email = active?.email.orEmpty(),
+                    mobile = active?.mobileNumber.orEmpty(),
+                    displayName = prefs.userName,
+                    discoveryNote = null
+                )
+            }
+        }
+    }
+
+    fun submitSmsAlertConsent(allowed: Boolean) {
+        val prefs = uiState.value.userPrefs
+        val active = prefs.activeUser
+        _state.update { it.copy(showSmsConsentPrompt = false) }
+        viewModelScope.launch {
+            prefsRepo.updateSmsAlertConsent(currentUserId, allowed)
+            adminClient.sendSmsConsentEvent(
+                userId = currentUserId,
+                allowed = allowed,
+                mobileNumber = active?.mobileNumber.orEmpty(),
+                overrideUrl = prefs.websiteIngestUrlOverride
+            )
+            if (!hasDispatchedWelcomeThisSession) {
+                hasDispatchedWelcomeThisSession = true
+                triggerWelcomeDispatch(
+                    email = active?.email.orEmpty(),
+                    mobile = active?.mobileNumber.orEmpty(),
+                    displayName = prefs.userName,
+                    discoveryNote = null
+                )
+            }
+            showBanner(
+                if (allowed) "SMS सुरक्षा अलर्ट अनुमति सक्रिय हुई"
+                else "SMS सुरक्षा अलर्ट बंद रखे गए हैं"
+            )
+        }
+    }
+
+    fun saveWebsiteIngestUrlOverride(rawUrl: String) {
+        val trimmed = rawUrl.trim().trimEnd('/')
+        if (trimmed.isNotEmpty() && AdminBackendClient.validateHttpsWebsiteUrl(trimmed) == null) {
+            _state.update {
+                it.copy(
+                    websiteConnectionStatus = "मान्य https:// URL दर्ज करें (उदा. https://domain.com/api/login-events)। ai.studio ऐप लिंक स्वीकार नहीं होता।"
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            prefsRepo.updateWebsiteIngestUrlOverride(trimmed)
+            _state.update {
+                it.copy(
+                    websiteConnectionStatus = if (trimmed.isBlank()) {
+                        "नया Website HTTPS URL सेट करना बाकी है"
+                    } else {
+                        "URL सेव हुआ — जांचने के लिए 'Test Connection' दबाएं"
+                    }
+                )
+            }
+            showBanner(if (trimmed.isBlank()) "Website URL साफ किया गया" else "Website HTTPS URL सेव हो गया")
+        }
+    }
+
+    fun testWebsiteConnection(rawUrl: String) {
+        val target = rawUrl.trim().trimEnd('/')
+        viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    isTestingWebsiteConnection = true,
+                    websiteConnectionStatus = "HTTPS कनेक्शन जांचा जा रहा है..."
+                )
+            }
+            val result = adminClient.testWebsiteConnection(
+                overrideUrl = target,
+                userId = currentUserId
+            )
+            _state.update {
+                it.copy(
+                    isTestingWebsiteConnection = false,
+                    websiteConnectionStatus = result.fold(
+                        onSuccess = { msg -> msg },
+                        onFailure = { err -> err.message ?: "कनेक्शन विफल — नया Website HTTPS URL जांचें" }
+                    )
+                )
+            }
+        }
+    }
+
+    fun replayIntro() {
+        _state.update {
+            it.copy(
+                showFirstTimeOnboarding = true,
+                showWelcomeBackBanner = false
+            )
+        }
+    }
+
+    fun dismissWelcomeBackBanner() {
+        _state.update { it.copy(showWelcomeBackBanner = false) }
+    }
+
+    fun openMenu(section: MenuSection? = null) {
+        _state.update { it.copy(isMenuOpen = true, activeMenuSection = section) }
+    }
+
+    fun selectMenuSection(section: MenuSection?) {
+        _state.update { it.copy(activeMenuSection = section) }
+    }
+
+    fun closeMenu() {
+        _state.update { it.copy(isMenuOpen = false, activeMenuSection = null) }
+    }
+
+    fun openShareSheet() {
+        _state.update { it.copy(isShareSheetOpen = true) }
+    }
+
+    fun closeShareSheet() {
+        _state.update { it.copy(isShareSheetOpen = false) }
+    }
+
+    fun clearLatestVerdictNotification() {
+        _state.update { it.copy(latestVerdictNotification = null) }
+    }
+
+    fun updateSubscriptionPlan(plan: SubscriptionPlan) {
+        viewModelScope.launch {
+            prefsRepo.updateSubscriptionPlan(currentUserId, plan)
+            showBanner("${plan.title} प्लान सक्रिय हो गया")
+        }
+    }
+
+    fun addLinkedDevice(name: String, sourceApp: String) {
+        val current = uiState.value.userPrefs.linkedDevices
+        if (current.size >= 3) {
+            showBanner("अधिकतम 3 कंपैनियन डिवाइस ही जोड़े जा सकते हैं")
+            return
+        }
+        val newDevice = LinkedDevice(
+            id = "dev_${UUID.randomUUID().toString().take(8)}",
+            name = name.take(40),
+            sourceApp = sourceApp.take(32)
+        )
+        viewModelScope.launch {
+            prefsRepo.saveLinkedDevices(currentUserId, current + newDevice)
+            showBanner("${newDevice.name} सफलतापूर्वक लिंक हो गया")
+        }
+    }
+
+    fun removeLinkedDevice(deviceId: String) {
+        val remaining = uiState.value.userPrefs.linkedDevices.filterNot { it.id == deviceId }
+        viewModelScope.launch {
+            prefsRepo.saveLinkedDevices(currentUserId, remaining)
+            showBanner("डिवाइस अनलिंक किया गया")
+        }
+    }
+
+    fun inspectMessageFromLinkedDevice(rawMessage: String) {
+        val clean = rawMessage.trim()
+        if (clean.isBlank()) return
+        _state.update {
+            it.copy(
+                isMenuOpen = false,
+                activeMenuSection = null,
+                activeTab = 1,
+                scannerTab = if (clean.startsWith("http", ignoreCase = true)) InputTab.LINK else InputTab.TEXT,
+                scannerInput = clean
+            )
+        }
+        performScan(clean, if (clean.startsWith("http", ignoreCase = true)) ScanCategory.LINK else ScanCategory.TEXT)
+    }
+
+    fun addSafetyEvent(title: String, scheduleLabel: String) {
+        val current = uiState.value.userPrefs.safetyEvents
+        val newEvt = SafetyEvent(
+            id = "evt_${UUID.randomUUID().toString().take(8)}",
+            title = title.take(60),
+            scheduleLabel = scheduleLabel.take(36),
+            enabled = true
+        )
+        viewModelScope.launch {
+            prefsRepo.saveSafetyEvents(currentUserId, listOf(newEvt) + current)
+            showBanner("सुरक्षा रिमाइंडर इवेंट जुड़ गया")
+        }
+    }
+
+    fun toggleSafetyEvent(eventId: String) {
+        val updated = uiState.value.userPrefs.safetyEvents.map {
+            if (it.id == eventId) it.copy(enabled = !it.enabled) else it
+        }
+        viewModelScope.launch {
+            prefsRepo.saveSafetyEvents(currentUserId, updated)
+        }
+    }
+
+    fun deleteSafetyEvent(eventId: String) {
+        val updated = uiState.value.userPrefs.safetyEvents.filterNot { it.id == eventId }
+        viewModelScope.launch {
+            prefsRepo.saveSafetyEvents(currentUserId, updated)
+        }
+    }
+
+    fun updateNotificationPrefs(prefs: NotificationPreferences) {
+        viewModelScope.launch {
+            prefsRepo.updateNotificationPrefs(currentUserId, prefs)
+        }
+    }
+
+    fun clearCacheOnly() {
+        viewModelScope.launch {
+            prefsRepo.clearNonEssentialCacheForUser(currentUserId)
+            showBanner("अस्थायी कैश साफ हो गया — आपका स्कैन इतिहास सुरक्षित है")
+        }
+    }
+
+    fun updateParentalControl(settings: ParentalControlSettings) {
+        viewModelScope.launch {
+            prefsRepo.updateParentalControl(currentUserId, settings)
+        }
+    }
+
+    fun updateAccessibility(settings: AccessibilitySettings) {
+        viewModelScope.launch {
+            prefsRepo.updateAccessibility(currentUserId, settings)
+        }
+    }
+
+    fun selectAppLanguage(language: AppLanguage) {
+        viewModelScope.launch {
+            prefsRepo.updateAppLanguage(currentUserId, language)
+            showBanner("ऐप भाषा अपडेट हुई: ${language.nativeLabel}")
+        }
+    }
+
+    private fun dispatchScanVerdictNotification(result: ScanResult) {
+        val currentPrefs = uiState.value.userPrefs
+        val notifPrefs = currentPrefs.notificationPrefs
+        if (!notifPrefs.scanVerdictAlerts) return
+        if (result.sourceInsight == "Local Scope Guard") return
+
+        val activeUser = currentPrefs.activeUser ?: return
+        val email = activeUser.email.trim()
+        val mobile = activeUser.mobileNumber.trim()
+        if (email.isBlank() && mobile.isBlank()) return
+
+        val targetLabel = listOf(mobile, email).filter { it.isNotBlank() }.joinToString(" • ")
+
+        viewModelScope.launch {
+            val deliveredViaBackend = if (notifPrefs.sendVerdictToSignedInContact) {
+                adminClient.dispatchVerdictNotification(
+                    baseUrl = currentPrefs.adminApiBaseUrl,
+                    email = email,
+                    mobileNumber = mobile,
+                    categoryLabel = result.category.badgeLabel.uppercase(),
+                    verdictLabel = result.verdict.label,
+                    riskScore = result.riskScore,
+                    summary = result.summary
+                ).getOrDefault(false)
+            } else {
+                false
+            }
+
+            val receipt = VerdictNotificationReceipt(
+                id = "ntf_${UUID.randomUUID().toString().take(8)}",
+                targetContact = targetLabel,
+                categoryLabel = result.category.badgeLabel.uppercase(),
+                verdictLabel = result.verdict.label,
+                riskScore = result.riskScore,
+                summary = result.summary,
+                deliveredViaBackend = deliveredViaBackend
+            )
+            prefsRepo.appendVerdictReceipt(currentUserId, receipt)
+            _state.update { it.copy(latestVerdictNotification = receipt) }
+
+            val shouldQueueSms = currentPrefs.smsAlertConsent == true &&
+                mobile.isNotBlank() &&
+                result.category in listOf(ScanCategory.TEXT, ScanCategory.PHONE, ScanCategory.UPI, ScanCategory.QR)
+            if (shouldQueueSms) {
+                val smsSent = adminClient.sendSmsAlertSummaryEvent(
+                    userId = currentUserId,
+                    mobileNumber = mobile,
+                    categoryLabel = result.category.badgeLabel.uppercase(),
+                    verdictLabel = result.verdict.label,
+                    riskScore = result.riskScore,
+                    summary = result.summary,
+                    overrideUrl = currentPrefs.websiteIngestUrlOverride
+                ).isSuccess
+                val queueItem = SmsAlertQueueItem(
+                    id = "sms_${UUID.randomUUID().toString().take(8)}",
+                    senderIdentity = "ScamLens by Ritesh Technology",
+                    targetMobile = mobile,
+                    categoryLabel = result.category.badgeLabel.uppercase(),
+                    verdictLabel = result.verdict.label,
+                    riskScore = result.riskScore,
+                    summaryText = result.summary.take(240),
+                    dispatchStatus = if (smsSent) "SENT_WEBHOOK" else "QUEUED_LOCAL"
+                )
+                prefsRepo.appendSmsAlertQueueItem(currentUserId, queueItem)
+            }
+        }
     }
 }

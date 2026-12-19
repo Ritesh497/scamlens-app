@@ -27,9 +27,9 @@ enum class VerdictLevel(val label: String, val hindiLabel: String) {
 }
 
 enum class AnalysisEngine(val label: String) {
-    GEMINI_AI("Gemini AI"),
-    CUSTOM_GEMINI("Gemini AI"),
-    RULE_FALLBACK("Rule Engine")
+    GEMINI_AI("ScamLens technology AI"),
+    CUSTOM_GEMINI("ScamLens technology AI"),
+    RULE_FALLBACK("Local Shield Engine")
 }
 
 data class UserAccount(
@@ -37,6 +37,11 @@ data class UserAccount(
     val email: String,
     val mobileNumber: String,
     val displayName: String,
+    val birthDate: String = "",
+    val discoverySource: String = "",
+    val emailSkipped: Boolean = false,
+    val hasCompletedProfileRotation: Boolean = false,
+    val authProvider: String = "email",
     val syncedToAdmin: Boolean = false,
     val lastActiveAt: Long = System.currentTimeMillis()
 )
@@ -93,6 +98,28 @@ data class ChatMessage(
     val text: String,
     val isStreaming: Boolean = false,
     val isRuleFallback: Boolean = false,
+    val isError: Boolean = false,
+    val timestampMillis: Long = System.currentTimeMillis()
+)
+
+data class ChatFolderSession(
+    val id: String,
+    val title: String,
+    val messages: List<ChatMessage>,
+    val linkedScanSnippet: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+data class SmsAlertQueueItem(
+    val id: String,
+    val senderIdentity: String = "ScamLens by Ritesh Technology",
+    val targetMobile: String,
+    val categoryLabel: String,
+    val verdictLabel: String,
+    val riskScore: Int,
+    val summaryText: String,
+    val dispatchStatus: String,
     val timestampMillis: Long = System.currentTimeMillis()
 )
 

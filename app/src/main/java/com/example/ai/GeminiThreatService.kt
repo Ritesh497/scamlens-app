@@ -36,7 +36,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
-private const val TAG = "GeminiThreatService"
+private const val TAG = "ScamLensThreatEngine"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
 
@@ -100,11 +100,11 @@ class GeminiThreatService(private val appContext: Context? = null) {
     )
 
     private val scannerSystemPrompt =
-        "You are ScamLens Threat Intelligence, created by Ritesh Technology (developer: Ritesh). " +
+        "You are ScamLens technology AI Threat Engine (ScamLens - Latest Technology), created by Ritesh Technology (developer: Ritesh). " +
             "You are an expert Indian & global cybersecurity analyst. " +
             "Analyze SMS, WhatsApp messages, emails, URLs, filenames, phone numbers, UPI IDs, and QR payloads for phishing, KYC fraud, digital arrest scams, lottery traps, malware APKs, and UPI collect scams. " +
             "Score 0-33 for safe/legitimate content, 34-62 for suspicious/unverified content, and 63-100 for high-risk scams. " +
-            "Write aiAdviceHindi and summary in clear, everyday Hindi (Devanagari) so Indian families can understand easily."
+            "Write aiAdviceHindi and summary in clear, everyday Hindi (Devanagari) so Indian families can understand easily. Never mention any third-party AI provider name."
 
     private val scannerSystemInstruction = content {
         text(scannerSystemPrompt)
@@ -136,11 +136,23 @@ class GeminiThreatService(private val appContext: Context? = null) {
     }
 
     private val chatSystemPrompt =
-        "You are ScamLens Assistant, built by Ritesh Technology and developer Ritesh. " +
-            "You ONLY answer questions about SMS, links/URLs, phone numbers, UPI IDs, QR codes, files/APKs, phishing, digital arrest, and cyber-safety. " +
+        "You are ScamLens technology AI, the official built-in system intelligence of ScamLens, created ONLY by Ritesh Technology (developer: Ritesh). " +
+            "Never mention any external AI provider name and NEVER tell the user to ask another AI. You answer everything yourself. " +
+            "You have complete knowledge of all ScamLens features, security rules, and its 14 Menu items located inside the You tab: " +
+            "(1) Subscribe (Free Shield, Pro, Family plans), (2) Link Device (link up to 3 companion devices & inspect WhatsApp/chat messages), " +
+            "(3) Accounts & Privacy List (strict per-user isolated storage at users/{userId} where user A and B data never mix), " +
+            "(4) Apni Chats (grouped chat history sessions), (5) AI Mode Chats (separate saved chat folders for every ScamLens technology AI conversation), " +
+            "(6) Appearance/Theme (5 themes including light & dark), (7) Events (safety reminders), " +
+            "(8) Notifications (delivers scan/complaint verdicts & consented SMS alert summaries under 'ScamLens by Ritesh Technology'), " +
+            "(9) Storage and Data (live usage, cache clean, history control), (10) Parental Control (family & kid protection), " +
+            "(11) Accessibility (live font scaling 1.0x/1.15x/1.30x, high-contrast borders, voice readiness), " +
+            "(12) App Language (English, Hindi, Hinglish, Marathi, Bengali, Tamil), " +
+            "(13) Help and Feedback (email-only support at riteshnexus9@gmail.com; NEVER offer a support phone number), " +
+            "(14) Share Your App (WhatsApp, Facebook, Instagram, Snapchat, SMS, Email). " +
             "If asked who made/created/developed you, answer clearly that you were built by Ritesh Technology and your developer is Ritesh. " +
-            "If the user asks anything unrelated to scams or cyber-safety (general knowledge, coding, math, recipes, weather, stories, sports), reply ONLY with: \"${ScamScopeGuard.OUT_OF_SCOPE_MESSAGE}\" " +
-            "Respond in clear, simple Hindi and Hinglish mix. Always remind users: never share OTP/UPI PIN, and for cyber fraud call 1930 or report at cybercrime.gov.in."
+            "RESPONSE LENGTH RULE (STRICT): " +
+            "1) For scams, phishing, suspicious SMS/calls/UPI/links/QR/APK, or ScamLens app help: give a thorough, long, structured answer covering Summary, Red Flags, Step-by-Step Action, and always remind to never share OTP/UPI PIN and report at 1930 or cybercrime.gov.in. " +
+            "2) For normal/general questions unrelated to scams or the app: answer directly and helpfully yourself in strictly 1 to 3 short, crisp, clear sentences. Never refuse or redirect to any other AI."
 
     private val chatSystemInstruction = content {
         text(chatSystemPrompt)
@@ -208,11 +220,13 @@ class GeminiThreatService(private val appContext: Context? = null) {
     suspend fun analyzeThreat(
         input: String,
         category: ScanCategory,
-        customApiKey: String = ""
+        customApiKey: String = "",
+        backupApiKey: String = "",
+        preferredLanguageLabel: String = "Hindi"
     ): ScanResult {
         val trimmed = input.trim()
 
-        // 1. Strict local Scope Guard BEFORE any Gemini API call
+        // 1. Strict local Scope Guard BEFORE any backend AI call
         val scopeDecision = withContext(Dispatchers.Default) {
             ScamScopeGuard.evaluateScannerInput(trimmed, category)
         }
@@ -224,15 +238,12 @@ class GeminiThreatService(private val appContext: Context? = null) {
                 riskScore = 0,
                 verdict = VerdictLevel.SAFE,
                 summary = scopeDecision.message,
-                redFlags = listOf(
-                    if (scopeDecision.isOutOfScope) "Out-of-scope query blocked locally — Gemini API not called"
-                    else "Verified local response"
-                ),
-                sourceInsight = "Local Scope Guard",
+                redFlags = listOf("Verified local response"),
+                sourceInsight = "ScamLens Local Shield",
                 aiAdviceHindi = scopeDecision.message,
                 safeReplyHindi = scopeDecision.message,
                 engine = AnalysisEngine.RULE_FALLBACK,
-                fallbackReason = if (scopeDecision.isOutOfScope) "Out-of-scope input" else null
+                fallbackReason = null
             )
         }
 
@@ -248,20 +259,22 @@ class GeminiThreatService(private val appContext: Context? = null) {
         }
 
         val prompt = buildString {
-            appendLine("Inspect this ${category.badgeLabel.uppercase()} input for scam or phishing threats:")
+            appendLine("Inspect this ${category.badgeLabel.uppercase()} input for scam or phishing threats.")
+            appendLine("Write summary, aiAdviceHindi, and safeReplyHindi clearly in $preferredLanguageLabel:")
             appendLine("---")
             appendLine(trimmed)
             appendLine("---")
             appendLine("Return the JSON threat intelligence assessment.")
         }
 
-        // Build-level/secrets custom Gemini key if explicitly configured
-        val cleanCustomKey = customApiKey.trim()
-        if (cleanCustomKey.isNotEmpty()) {
-            val customResult = analyzeWithCustomKey(cleanCustomKey, prompt, trimmed, category)
+        // Server/Secrets key chain with automatic failover from primary -> backup key(s)
+        val keyChain = resolveGeminiKeyChain(customApiKey, backupApiKey)
+        for ((idx, key) in keyChain.withIndex()) {
+            val customResult = analyzeWithCustomKey(key, prompt, trimmed, category)
             if (customResult != null) {
                 return customResult
             }
+            Log.w(TAG, "Backend key slot #$idx failed/exhausted; trying next fallback")
         }
 
         return try {
@@ -280,35 +293,35 @@ class GeminiThreatService(private val appContext: Context? = null) {
             }
 
             if (jsonString.isBlank()) {
-                Log.e(TAG, "Gemini returned empty JSON; using heuristic fallback")
+                Log.e(TAG, "Threat engine returned empty JSON; using local shield fallback")
                 return withContext(Dispatchers.Default) {
                     HeuristicScamAnalyzer.analyze(
                         trimmed,
                         category,
-                        fallbackReason = "Empty AI response — local fallback active"
+                        fallbackReason = "Empty response — local shield fallback active"
                     )
                 }
             }
 
             parseStructuredJsonResult(jsonString, trimmed, category, AnalysisEngine.GEMINI_AI)
         } catch (e: TimeoutCancellationException) {
-            Log.e(TAG, "Threat analysis timed out; switching to rule fallback", e)
+            Log.e(TAG, "Threat analysis timed out; switching to rule fallback")
             withContext(Dispatchers.Default) {
                 HeuristicScamAnalyzer.analyze(
                     trimmed,
                     category,
-                    fallbackReason = "Slow network — instant local fallback active"
+                    fallbackReason = "Slow network — instant local shield active"
                 )
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Firebase AI threat analysis failed; switching to rule fallback", e)
+            Log.e(TAG, "Cloud threat analysis unavailable; switching to rule fallback")
             withContext(Dispatchers.Default) {
                 HeuristicScamAnalyzer.analyze(
                     trimmed,
                     category,
-                    fallbackReason = "AI temporarily unavailable (${e.javaClass.simpleName})"
+                    fallbackReason = "ScamLens technology AI अस्थायी रूप से व्यस्त — लोकल शील्ड सक्रिय"
                 )
             }
         }
@@ -378,8 +391,8 @@ class GeminiThreatService(private val appContext: Context? = null) {
 
                 httpClient.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
-                        Log.w(TAG, "Custom Gemini API HTTP ${response.code} on $modelId")
-                        if (response.code in listOf(400, 401, 403)) return@withContext null
+                        Log.w(TAG, "Backend threat engine HTTP ${response.code} on slot")
+                        if (response.code in listOf(400, 401, 403, 429)) return@withContext null
                         return@use
                     }
                     val raw = response.body?.string().orEmpty()
@@ -403,8 +416,8 @@ class GeminiThreatService(private val appContext: Context? = null) {
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "Custom Gemini key request failed on $modelId: ${e.message}")
+            } catch (_: Exception) {
+                Log.w(TAG, "Backend threat engine request failed on slot")
             }
         }
         null
@@ -427,7 +440,7 @@ class GeminiThreatService(private val appContext: Context? = null) {
             emptyList()
         }
         val sourceInsight = json.optString("sourceInsight").ifBlank {
-            "Contextual Gemini Threat Analysis (${category.badgeLabel})"
+            "ScamLens technology AI Threat Analysis (${category.badgeLabel})"
         }
         val aiAdviceHindi = json.optString("aiAdviceHindi").ifBlank {
             HeuristicScamAnalyzer.analyze(trimmed, category).aiAdviceHindi
@@ -446,7 +459,7 @@ class GeminiThreatService(private val appContext: Context? = null) {
             riskScore = riskScore,
             verdict = ScanResult.verdictForScore(riskScore),
             summary = summary,
-            redFlags = if (redFlags.isEmpty()) listOf("Analyzed by Gemini AI") else redFlags,
+            redFlags = if (redFlags.isEmpty()) listOf("Analyzed by ScamLens technology AI") else redFlags,
             sourceInsight = sourceInsight,
             aiAdviceHindi = aiAdviceHindi,
             safeReplyHindi = safeReplyHindi,
@@ -458,61 +471,82 @@ class GeminiThreatService(private val appContext: Context? = null) {
         historyMessages: List<ChatMessage>,
         userMessage: String,
         customApiKey: String = "",
+        backupApiKey: String = "",
         activeScanContext: ScanResult? = null,
+        preferredLanguageLabel: String = "Hindi / Hinglish",
         onChunk: (String) -> Unit
     ): AiChatOutcome {
-        // 1. Strict local Scope Guard & Creator check BEFORE any Gemini API call
+        // 1. Local intent & creator classifier BEFORE any backend AI call
         val scopeDecision = withContext(Dispatchers.Default) {
             ScamScopeGuard.evaluateAssistantInput(userMessage, activeScanContext)
         }
-        if (scopeDecision is ScopeDecision.LocalResponse) {
-            onChunk(scopeDecision.message)
-            return AiChatOutcome(
-                text = scopeDecision.message,
-                usedRuleFallback = false,
-                isOutOfScope = scopeDecision.isOutOfScope
-            )
+        val intent = when (scopeDecision) {
+            is ScopeDecision.LocalResponse -> {
+                onChunk(scopeDecision.message)
+                return AiChatOutcome(
+                    text = scopeDecision.message,
+                    usedRuleFallback = false,
+                    isOutOfScope = false
+                )
+            }
+            is ScopeDecision.InScope -> scopeDecision.intent
         }
+        val isGeneralShort = intent == QueryIntent.GENERAL_SHORT
 
         // 2. Instant local fallback only when device has no internet
         if (!isNetworkConnected()) {
             val fallback = withContext(Dispatchers.Default) {
-                HeuristicScamAnalyzer.assistantFallbackReply(userMessage, activeScanContext)
+                HeuristicScamAnalyzer.assistantFallbackReply(
+                    userMessage = userMessage,
+                    activeScanContext = activeScanContext,
+                    isGeneralShort = isGeneralShort
+                )
             }
             onChunk(fallback)
             return AiChatOutcome(
                 text = fallback,
                 usedRuleFallback = true,
-                errorNote = "Offline — instant local guidance"
+                errorNote = "इंटरनेट उपलब्ध नहीं है — कृपया कनेक्शन जांचें और Retry दबाएं।"
             )
         }
 
-        val effectivePrompt = if (activeScanContext != null) {
-            buildString {
-                appendLine("STRICT LINK/SCAN FOCUS MODE:")
-                appendLine("You MUST ONLY answer regarding the scam/safety analysis of this scanned ${activeScanContext.category.badgeLabel.uppercase()}:")
-                appendLine("Input: ${activeScanContext.fullInput.take(300)}")
+        val effectivePrompt = when {
+            activeScanContext != null -> buildString {
+                appendLine("SCAN FOCUS MODE (Respond in $preferredLanguageLabel as ScamLens technology AI):")
+                appendLine("Provide a LONG, DETAILED, STRUCTURED cyber-safety analysis of this scanned ${activeScanContext.category.badgeLabel.uppercase()}:")
+                appendLine("Input: ${activeScanContext.fullInput.take(400)}")
                 appendLine("Verdict: ${activeScanContext.verdict.label} (Risk ${activeScanContext.riskScore}/100)")
-                appendLine("If the user asks anything unrelated to this scanned item's cyber safety, reply ONLY with: \"${ScamScopeGuard.OUT_OF_SCOPE_MESSAGE}\"")
+                appendLine("Include: Summary, Red Flags, Step-by-Step Action, Safe Reply tip, and remind to call 1930 / cybercrime.gov.in if money is lost. Never refer to any other AI.")
                 appendLine()
                 append("User question: ")
                 append(userMessage)
             }
-        } else {
-            userMessage
+            intent == QueryIntent.SCAM_OR_APP -> buildString {
+                appendLine("Respond in $preferredLanguageLabel as ScamLens technology AI (by Ritesh Technology).")
+                appendLine("Because this is a scam/cyber-safety or ScamLens app question, give a LONG, DETAILED, STRUCTURED response with clear sections: (1) सारांश, (2) खतरे के संकेत / मुख्य नियम, (3) क्या कदम उठाएं (1930 व cybercrime.gov.in सहित यदि फ्रॉड हो)। Never mention any other AI.")
+                append("User query: ")
+                append(userMessage)
+            }
+            else -> buildString {
+                appendLine("Respond in $preferredLanguageLabel as ScamLens technology AI (by Ritesh Technology).")
+                appendLine("IMPORTANT: This is a normal/general question. Answer it directly yourself in STRICTLY 1 to 3 short, crisp, clear sentences. Do NOT refuse and do NOT tell the user to ask another AI.")
+                append("User query: ")
+                append(userMessage)
+            }
         }
 
-        val cleanCustomKey = customApiKey.trim()
-        if (cleanCustomKey.isNotEmpty()) {
-            val customReply = chatWithCustomKey(cleanCustomKey, historyMessages, effectivePrompt)
+        val keyChain = resolveGeminiKeyChain(customApiKey, backupApiKey)
+        for ((idx, key) in keyChain.withIndex()) {
+            val customReply = chatWithCustomKey(key, historyMessages, effectivePrompt)
             if (!customReply.isNullOrBlank()) {
                 onChunk(customReply)
                 return AiChatOutcome(text = customReply, usedRuleFallback = false)
             }
+            Log.w(TAG, "Backend chat key slot #$idx failed/exhausted; trying next fallback")
         }
 
         val chatHistory: List<Content> = historyMessages
-            .filter { it.text.isNotBlank() && !it.isStreaming }
+            .filter { it.text.isNotBlank() && !it.isStreaming && !it.isError }
             .takeLast(8)
             .map { msg ->
                 content(role = if (msg.isUser) "user" else "model") {
@@ -540,38 +574,38 @@ class GeminiThreatService(private val appContext: Context? = null) {
                 AiChatOutcome(text = reply, usedRuleFallback = false)
             } else {
                 val fallback = withContext(Dispatchers.Default) {
-                    HeuristicScamAnalyzer.assistantFallbackReply(userMessage, activeScanContext)
+                    HeuristicScamAnalyzer.assistantFallbackReply(userMessage, activeScanContext, isGeneralShort)
                 }
                 onChunk(fallback)
                 AiChatOutcome(
                     text = fallback,
                     usedRuleFallback = true,
-                    errorNote = "Empty AI response"
+                    errorNote = "खाली उत्तर प्राप्त हुआ — कृपया Retry दबाएं।"
                 )
             }
         } catch (e: TimeoutCancellationException) {
-            Log.e(TAG, "Assistant chat timed out; using fallback", e)
+            Log.e(TAG, "Assistant chat timed out; using fallback")
             val fallback = withContext(Dispatchers.Default) {
-                HeuristicScamAnalyzer.assistantFallbackReply(userMessage, activeScanContext)
+                HeuristicScamAnalyzer.assistantFallbackReply(userMessage, activeScanContext, isGeneralShort)
             }
             onChunk(fallback)
             AiChatOutcome(
                 text = fallback,
                 usedRuleFallback = true,
-                errorNote = "Slow network — local guidance shown"
+                errorNote = "नेटवर्क धीमा है — कृपया Retry दबाएं।"
             )
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "Assistant chat failed; using fallback", e)
+        } catch (_: Exception) {
+            Log.e(TAG, "Assistant chat connection error; using fallback")
             val fallback = withContext(Dispatchers.Default) {
-                HeuristicScamAnalyzer.assistantFallbackReply(userMessage, activeScanContext)
+                HeuristicScamAnalyzer.assistantFallbackReply(userMessage, activeScanContext, isGeneralShort)
             }
             onChunk(fallback)
             AiChatOutcome(
                 text = fallback,
                 usedRuleFallback = true,
-                errorNote = e.localizedMessage
+                errorNote = "ScamLens technology AI से संपर्क अस्थायी रूप से धीमा है — कृपया Retry दबाएं।"
             )
         }
     }
@@ -603,32 +637,55 @@ class GeminiThreatService(private val appContext: Context? = null) {
             put("contents", contents)
         }.toString()
 
-        try {
-            val request = Request.Builder()
-                .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent")
-                .header("x-goog-api-key", apiKey)
-                .post(payload.toRequestBody(jsonMediaType))
-                .build()
+        val modelsToTry = listOf("gemini-2.5-flash", "gemini-2.5-flash-lite")
+        for (modelId in modelsToTry) {
+            try {
+                val request = Request.Builder()
+                    .url("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent")
+                    .header("x-goog-api-key", apiKey)
+                    .post(payload.toRequestBody(jsonMediaType))
+                    .build()
 
-            httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    Log.w(TAG, "Custom Gemini chat HTTP ${response.code}")
-                    return@withContext null
+                httpClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        Log.w(TAG, "Backend chat HTTP ${response.code} on slot")
+                        if (response.code in listOf(400, 401, 403, 429)) return@withContext null
+                        return@use
+                    }
+                    val root = JSONObject(response.body?.string().orEmpty())
+                    val text = root.optJSONArray("candidates")
+                        ?.optJSONObject(0)
+                        ?.optJSONObject("content")
+                        ?.optJSONArray("parts")
+                        ?.optJSONObject(0)
+                        ?.optString("text")
+                        ?.takeIf { it.isNotBlank() }
+                    if (!text.isNullOrBlank()) {
+                        return@withContext text
+                    }
                 }
-                val root = JSONObject(response.body?.string().orEmpty())
-                root.optJSONArray("candidates")
-                    ?.optJSONObject(0)
-                    ?.optJSONObject("content")
-                    ?.optJSONArray("parts")
-                    ?.optJSONObject(0)
-                    ?.optString("text")
-                    ?.takeIf { it.isNotBlank() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                Log.w(TAG, "Backend chat request failed on slot")
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "Custom Gemini chat failed: ${e.message}")
-            null
+        }
+        null
+    }
+
+    companion object {
+        fun resolveGeminiKeyChain(primaryRaw: String, backupRaw: String = ""): List<String> {
+            val rawTokens = listOf(primaryRaw, backupRaw)
+                .flatMap { raw -> raw.split(',', ';', '|', '\n', '\r') }
+                .map { it.trim() }
+                .filter { token ->
+                    token.isNotEmpty() &&
+                        !token.startsWith("YOUR_", ignoreCase = true) &&
+                        !token.startsWith("MY_", ignoreCase = true) &&
+                        !token.startsWith("EXAMPLE", ignoreCase = true) &&
+                        !token.startsWith("<")
+                }
+            return rawTokens.distinct()
         }
     }
 }

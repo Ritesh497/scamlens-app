@@ -43,7 +43,9 @@ function defaultStoreData() {
       forceUpdate: false,
       updatedAt: new Date().toISOString()
     },
-    users: []
+    users: [],
+    verdictNotifications: [],
+    loginEvents: []
   };
 }
 
@@ -52,6 +54,7 @@ function createApp(options = {}) {
   const storeDir = path.dirname(storePath);
   const getEnvAdminPasscode = () => (options.adminPasscode ?? process.env.ADMIN_PASSCODE ?? '').trim();
   const getEnvIngestKey = () => (options.appIngestKey ?? process.env.APP_INGEST_KEY ?? '').trim();
+  const getEnvLoginWebhookSecret = () => (options.loginWebhookSecret ?? process.env.WEBSITE_LOGIN_INGEST_SECRET ?? '').trim();
 
   const sessions = new Map(); // token -> { expiresAt }
   const loginAttempts = new Map(); // ip -> { count, resetAt }
@@ -75,7 +78,9 @@ function createApp(options = {}) {
       return {
         adminAuth: parsed.adminAuth || null,
         appConfig: { ...defaultStoreData().appConfig, ...(parsed.appConfig || {}) },
-        users: Array.isArray(parsed.users) ? parsed.users : []
+        users: Array.isArray(parsed.users) ? parsed.users : [],
+        verdictNotifications: Array.isArray(parsed.verdictNotifications) ? parsed.verdictNotifications : [],
+        loginEvents: Array.isArray(parsed.loginEvents) ? parsed.loginEvents : []
       };
     } catch {
       const fallback = defaultStoreData();
@@ -290,6 +295,7 @@ function createApp(options = {}) {
           uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
           startedAt: new Date(startedAt).toISOString(),
           syncedUsersCount: store.users.length,
+          loginEventsCount: (store.loginEvents || []).length,
           lastSyncAt: latestSync || null,
           latestVersionCode: store.appConfig.latestVersionCode,
           latestVersionName: store.appConfig.latestVersionName
@@ -385,6 +391,112 @@ function createApp(options = {}) {
           found: Boolean(matched && matched.email),
           email: matched ? matched.email : null
         });
+        return;
+      }
+
+      // 1c. Scan Verdict Notification Delivery Hook (ScamLens by Ritesh Technology)
+      if (method === 'POST' && pathname === '/api/notifications/verdict') {
+        const expectedIngest = getEnvIngestKey();
+        if (expectedIngest) {
+          const provided = String(req.headers['x-app-ingest-key'] || '').trim();
+          if (!timingSafeEqualStr(provided, expectedIngest)) {
+            sendJson(res, 401, { error: 'Invalid app ingest key' });
+            return;
+          }
+        }
+
+        const body = await readJsonBody(req);
+        const email = normalizeEmail(body.email);
+        const mobile = normalizeMobile(body.mobile);
+        if (!email && !mobile) {
+          sendJson(res, 400, { error: 'At least a valid email or mobile number is required' });
+          return;
+        }
+        const verdict = typeof body.verdict === 'string' ? body.verdict.trim().slice(0, 40) : 'COMPLETED';
+        const category = typeof body.category === 'string' ? body.category.trim().slice(0, 24) : 'SCAN';
+        const riskScore = Number.isFinite(Number(body.riskScore))
+          ? Math.max(0, Math.min(100, Math.round(Number(body.riskScore))))
+          : 0;
+        const summary = typeof body.summary === 'string' ? body.summary.trim().slice(0, 400) : '';
+        const deliveredAt = new Date().toISOString();
+
+        const store = readStore();
+        const entry = {
+          id: `ntf_${crypto.randomBytes(6).toString('hex')}`,
+          senderBrand: 'ScamLens by Ritesh Technology',
+          email: email || null,
+          mobile: mobile || null,
+          category,
+          verdict,
+          riskScore,
+          summary,
+          deliveredAt
+        };
+        store.verdictNotifications = [entry, ...(store.verdictNotifications || [])].slice(0, 200);
+        writeStore(store);
+
+        sendJson(res, 200, {
+          ok: true,
+          notificationId: entry.id,
+          senderBrand: entry.senderBrand,
+          deliveredAt,
+          notificationMessage: `ScamLens by Ritesh Technology: आपकी ${category} जाँच पूरी हुई — निर्णय: ${verdict} (Risk ${riskScore}/100)। ${summary}`
+        });
+        return;
+      }
+
+      // 1d. Dynamic Website Event Sync Endpoint — login, connection_test, sms_consent, sms_alert_summary
+      if (method === 'POST' && pathname === '/api/login-events') {
+        const expectedSecret = getEnvLoginWebhookSecret();
+        const expectedIngest = getEnvIngestKey();
+        if (expectedSecret) {
+          const bearer = extractBearerToken(req) || '';
+          if (!timingSafeEqualStr(bearer, expectedSecret)) {
+            sendJson(res, 401, { error: 'Unauthorized login webhook signature' });
+            return;
+          }
+        } else if (expectedIngest) {
+          const provided = String(req.headers['x-app-ingest-key'] || '').trim();
+          if (!timingSafeEqualStr(provided, expectedIngest)) {
+            sendJson(res, 401, { error: 'Invalid app ingest key' });
+            return;
+          }
+        }
+
+        const body = await readJsonBody(req);
+        const allowedEventTypes = new Set(['login', 'connection_test', 'sms_consent', 'sms_alert_summary']);
+        const rawEventType = typeof body.eventType === 'string' ? body.eventType.trim() : 'login';
+        const eventType = allowedEventTypes.has(rawEventType) ? rawEventType : 'login';
+        const userId = typeof body.userId === 'string' ? body.userId.trim().slice(0, 128) : '';
+        const authMethod = typeof body.authMethod === 'string' && body.authMethod.trim()
+          ? body.authMethod.trim().slice(0, 32)
+          : eventType;
+        const timestamp = typeof body.timestamp === 'string' ? body.timestamp.trim().slice(0, 64) : new Date().toISOString();
+        if (!userId || !authMethod) {
+          sendJson(res, 400, { error: 'userId and authMethod are required' });
+          return;
+        }
+
+        const store = readStore();
+        const eventRecord = {
+          id: `lgn_${crypto.randomBytes(6).toString('hex')}`,
+          eventType,
+          userId,
+          authMethod,
+          timestamp,
+          receivedAt: new Date().toISOString(),
+          ...(eventType === 'sms_consent' ? { smsAllowed: Boolean(body.smsAllowed) } : {}),
+          ...(eventType === 'sms_alert_summary' ? {
+            senderIdentity: 'ScamLens by Ritesh Technology',
+            category: typeof body.category === 'string' ? body.category.trim().slice(0, 24) : 'SCAN',
+            verdict: typeof body.verdict === 'string' ? body.verdict.trim().slice(0, 40) : 'COMPLETED',
+            riskScore: Number.isFinite(Number(body.riskScore)) ? Math.max(0, Math.min(100, Math.round(Number(body.riskScore)))) : 0
+          } : {})
+        };
+        store.loginEvents = [eventRecord, ...(store.loginEvents || [])].slice(0, 200);
+        writeStore(store);
+
+        sendJson(res, 200, { ok: true, id: eventRecord.id, eventType });
         return;
       }
 

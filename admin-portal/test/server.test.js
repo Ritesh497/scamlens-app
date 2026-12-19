@@ -126,6 +126,97 @@ test('admin claim, login, email+mobile-only sync, and app update control', async
     const lookupMissJson = await lookupMissRes.json();
     assert.equal(lookupMissJson.found, false);
     assert.equal(lookupMissJson.email, null);
+
+    // 10. Deliver verdict notification via backend hook and verify admin user list remains Email+Mobile only
+    const notifyRes = await fetch(`${baseUrl}/api/notifications/verdict`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'alice@example.com',
+        mobile: '+91 98765 43210',
+        category: 'LINK',
+        verdict: 'HIGH_RISK',
+        riskScore: 91,
+        summary: 'Fake KYC link detected'
+      })
+    });
+    assert.equal(notifyRes.status, 200);
+    const notifyJson = await notifyRes.json();
+    assert.equal(notifyJson.ok, true);
+    assert.equal(notifyJson.senderBrand, 'ScamLens by Ritesh Technology');
+    assert.ok(notifyJson.notificationMessage.includes('HIGH_RISK'));
+
+    const usersAfterNotify = await (
+      await fetch(`${baseUrl}/api/admin/users`, {
+        headers: { Authorization: `Bearer ${token}` }
+      })
+    ).json();
+    assert.equal(usersAfterNotify.users[0].verdictNotifications, undefined);
+  } finally {
+    await close();
+  }
+});
+
+test('sanitized login-events webhook verifies Bearer secret and strips PII/secrets', async () => {
+  const { baseUrl, close } = await startTestServer({ loginWebhookSecret: 'TopSecretToken123' });
+  try {
+    const unauthorized = await fetch(`${baseUrl}/api/login-events`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId: 'usr_1', authMethod: 'mobile_otp', timestamp: '2026-12-18T00:00:00Z' })
+    });
+    assert.equal(unauthorized.status, 401);
+
+    const authorized = await fetch(`${baseUrl}/api/login-events`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer TopSecretToken123'
+      },
+      body: JSON.stringify({
+        userId: 'mob_123456',
+        authMethod: 'mobile_otp',
+        timestamp: '2026-12-18T00:00:00Z',
+        password: 'should_not_persist',
+        token: 'should_not_persist'
+      })
+    });
+    assert.equal(authorized.status, 200);
+
+    const healthRes = await fetch(`${baseUrl}/api/health`);
+    const healthJson = await healthRes.json();
+    assert.equal(healthJson.loginEventsCount, 1);
+
+    const pingRes = await fetch(`${baseUrl}/api/login-events`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer TopSecretToken123'
+      },
+      body: JSON.stringify({
+        eventType: 'connection_test',
+        userId: 'mob_123456',
+        authMethod: 'connection_test',
+        timestamp: '2026-12-18T00:01:00Z'
+      })
+    });
+    assert.equal(pingRes.status, 200);
+
+    const consentRes = await fetch(`${baseUrl}/api/login-events`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer TopSecretToken123'
+      },
+      body: JSON.stringify({
+        eventType: 'sms_consent',
+        userId: 'mob_123456',
+        authMethod: 'sms_consent',
+        smsAllowed: true,
+        timestamp: '2026-12-18T00:02:00Z'
+      })
+    });
+    assert.equal(consentRes.status, 200);
   } finally {
     await close();
   }

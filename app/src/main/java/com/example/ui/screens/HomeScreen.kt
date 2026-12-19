@@ -80,10 +80,12 @@ import com.example.model.QuickCheckTab
 import com.example.model.ScanResult
 import com.example.model.VerdictLevel
 import com.example.ui.components.AppUpdateBanner
+import com.example.ui.components.BottomToTopReveal
 import com.example.ui.components.GlassCard
 import com.example.ui.components.ProtectionScoreRing
 import com.example.ui.components.QuickNumberUpiCard
 import com.example.ui.components.bouncyPress
+import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalScamLensColors
 import com.example.viewmodel.ScamLensUiState
 
@@ -108,9 +110,11 @@ fun HomeScreen(
     onHomeChatInputChange: (String) -> Unit,
     onSendHomeChat: () -> Unit,
     onDismissHomeChatReply: () -> Unit,
+    onOpenAddEmail: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val ext = LocalScamLensColors.current
+    val strings = LocalAppStrings.current
     val clipboard = LocalClipboardManager.current
     val highRiskCount = remember(state.scanHistory) {
         state.scanHistory.count { it.verdict == VerdictLevel.HIGH_RISK }
@@ -138,92 +142,135 @@ fun HomeScreen(
                 }
             }
 
-            // 1. Hero Section: Protection Score Ring + Assistant Card
-            item {
-                GlassCard(
-                    accentBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+            if (state.pendingEmailReminderBadge) {
+                item {
+                    Surface(
+                        onClick = onOpenAddEmail,
+                        shape = RoundedCornerShape(14.dp),
+                        color = ext.suspiciousContainer,
+                        border = BorderStroke(1.dp, ext.suspicious.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("home_email_reminder_badge")
                     ) {
-                        ProtectionScoreRing(score = state.protectionScore)
-                        Column(modifier = Modifier.weight(1f)) {
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = ext.safeContainer
-                            ) {
-                                Text(
-                                    text = "PROTECTION ACTIVE",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = ext.safe,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
                             Text(
-                                text = "आपकी डिजिटल सुरक्षा मजबूत है",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.Bold
+                                text = "Email जोड़ें — बैकअप व सुरक्षा रिपोर्ट के लिए",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = ext.suspicious,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
                             )
-                            Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "${state.scanHistory.size} स्कैन सुरक्षित • $highRiskCount घोटाले रोके गए",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = ext.subtleText
+                                text = "जोड़ें →",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
+                }
+            }
 
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    // Interactive Assistant Card
-                    Surface(
-                        onClick = onOpenAssistant,
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .bouncyPress(0.985f)
-                            .testTag("home_assistant_card")
+            // 1. Hero Section: Protection Score Ring + Assistant Card
+            item {
+                BottomToTopReveal(offsetPx = 42f) {
+                    GlassCard(
+                        accentBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
                     ) {
                         Row(
-                            modifier = Modifier.padding(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.img_ai_guardian_1797076303778),
-                                contentDescription = "ScamLens AI Guardian",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(CircleShape)
-                                    .border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape)
-                            )
+                            ProtectionScoreRing(score = state.protectionScore)
                             Column(modifier = Modifier.weight(1f)) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = ext.safeContainer
+                                ) {
+                                    Text(
+                                        text = state.userPrefs.appLanguage.welcomePhrase.uppercase(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = ext.safe,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
                                 Text(
-                                    text = "Talk to your assistant",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "नमस्ते ${state.userPrefs.userName} — कुछ भी जांच करवाइए",
+                                    text = strings.digitalSafetyStrong,
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = strings.formatScansBlockedSummary(state.scanHistory.size, highRiskCount),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = ext.subtleText
                                 )
                             }
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                contentDescription = "Open Assistant",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        // Interactive Assistant Card
+                        Surface(
+                            onClick = onOpenAssistant,
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .bouncyPress(0.985f)
+                                .testTag("home_assistant_card")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.img_ai_guardian_1797076303778),
+                                    contentDescription = "ScamLens technology AI",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "ScamLens technology AI",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    val homeGreeting = if (state.userPrefs.userName.isNotBlank()) {
+                                        "${state.userPrefs.appLanguage.homeGreetingPrefix} ${state.userPrefs.userName} — ${strings.askAnythingShort}"
+                                    } else {
+                                        "${state.userPrefs.appLanguage.homeGreetingPrefix} — ${strings.askAnythingShort}"
+                                    }
+                                    Text(
+                                        text = homeGreeting,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                    contentDescription = "Open Assistant",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
                         }
                     }
                 }
@@ -250,7 +297,7 @@ fun HomeScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("स्कैन खोलें")
+                        Text(strings.openScanBtn)
                     }
                     OutlinedButton(
                         onClick = onOpenQrScanner,
@@ -269,7 +316,7 @@ fun HomeScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("QR स्कैन", color = MaterialTheme.colorScheme.secondary)
+                        Text(strings.qrScanBtn, color = MaterialTheme.colorScheme.secondary)
                     }
                 }
             }
@@ -293,7 +340,7 @@ fun HomeScreen(
                                 tint = ext.danger
                             )
                             Text(
-                                text = "लाइव स्कैम अलर्ट",
+                                text = strings.liveScamAlertsTitle,
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -368,7 +415,7 @@ fun HomeScreen(
                                         .bouncyPress()
                                         .testTag("inspect_alert_button")
                                 ) {
-                                    Text("इसकी जांच करें")
+                                    Text(strings.inspectThisBtn)
                                 }
                             }
                         }
@@ -445,6 +492,7 @@ private fun HomeAiTypingBar(
     onOpenFullAssistant: () -> Unit
 ) {
     val ext = LocalScamLensColors.current
+    val strings = LocalAppStrings.current
     Surface(
         color = ext.glassCard.copy(alpha = 0.96f),
         border = BorderStroke(1.dp, ext.glassBorder),
@@ -493,7 +541,7 @@ private fun HomeAiTypingBar(
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Text(
-                                    text = promptText?.let { "सवाल: $it" } ?: "ScamLens AI",
+                                    text = promptText?.let { "${strings.questionPrefix} $it" } ?: "ScamLens AI",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary,
                                     maxLines = 1,
@@ -506,18 +554,16 @@ private fun HomeAiTypingBar(
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                                     modifier = Modifier.testTag("home_chat_open_full_btn")
                                 ) {
-                                    Text("Full Chat", style = MaterialTheme.typography.labelSmall)
+                                    Text(strings.fullChatBtn, style = MaterialTheme.typography.labelSmall)
                                 }
                                 IconButton(
                                     onClick = onDismissReply,
-                                    modifier = Modifier
-                                        .size(28.dp)
-                                        .testTag("home_chat_close_btn")
+                                    modifier = Modifier.testTag("home_chat_close_btn")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Close,
                                         contentDescription = "Dismiss reply",
-                                        modifier = Modifier.size(16.dp),
+                                        modifier = Modifier.size(18.dp),
                                         tint = ext.subtleText
                                     )
                                 }
@@ -536,7 +582,7 @@ private fun HomeAiTypingBar(
                                     strokeWidth = 2.dp
                                 )
                                 Text(
-                                    text = "AI जवाब तैयार हो रहा है...",
+                                    text = strings.aiPreparingReply,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = ext.subtleText
                                 )
@@ -552,7 +598,7 @@ private fun HomeAiTypingBar(
                             if (usedFallback) {
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = "• Local offline guidance",
+                                    text = strings.localOfflineNote,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = ext.suspicious
                                 )
@@ -573,7 +619,7 @@ private fun HomeAiTypingBar(
                     singleLine = true,
                     placeholder = {
                         Text(
-                            text = "Scam, link, number ya UPI poochein...",
+                            text = strings.homeAiPlaceholder,
                             color = ext.subtleText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -622,6 +668,7 @@ private fun HomeAiTypingBar(
 @Composable
 private fun WeeklySafetyGraphCard(points: List<DailySafetyPoint>) {
     val ext = LocalScamLensColors.current
+    val strings = LocalAppStrings.current
     val maxVal = remember(points) { (points.maxOfOrNull { it.scanCount } ?: 5).coerceAtLeast(4) }
     val totalScans = remember(points) { points.sumOf { it.scanCount } }
     val primaryColor = MaterialTheme.colorScheme.primary
@@ -640,12 +687,12 @@ private fun WeeklySafetyGraphCard(points: List<DailySafetyPoint>) {
         ) {
             Column {
                 Text(
-                    text = "आपकी सप्ताहिक सुरक्षा",
+                    text = strings.weeklySafetyTitle,
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "पिछले 7 दिनों की स्कैन गतिविधि",
+                    text = strings.last7DaysActivity,
                     style = MaterialTheme.typography.bodyMedium,
                     color = ext.subtleText
                 )
@@ -655,7 +702,7 @@ private fun WeeklySafetyGraphCard(points: List<DailySafetyPoint>) {
                 color = ext.safeContainer
             ) {
                 Text(
-                    text = "$totalScans SCANS",
+                    text = "$totalScans ${strings.scansBadgeWord}",
                     style = MaterialTheme.typography.labelSmall,
                     color = ext.safe,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -722,6 +769,7 @@ private fun MessageGuardCard(
     onShareReply: (String) -> Unit
 ) {
     val ext = LocalScamLensColors.current
+    val strings = LocalAppStrings.current
     GlassCard(accentBorderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -744,7 +792,7 @@ private fun MessageGuardCard(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "WhatsApp/SMS जांचें और सुरक्षित जवाब पाएं",
+                        text = strings.messageGuardSubtitle,
                         style = MaterialTheme.typography.bodyMedium,
                         color = ext.subtleText
                     )
@@ -770,7 +818,7 @@ private fun MessageGuardCard(
             onValueChange = onInputChange,
             maxLines = 3,
             placeholder = {
-                Text("कॉपी किया गया WhatsApp या SMS यहाँ पेस्ट करें...", color = ext.subtleText)
+                Text(strings.messageGuardPlaceholder, color = ext.subtleText)
             },
             modifier = Modifier
                 .fillMaxWidth()
@@ -800,7 +848,7 @@ private fun MessageGuardCard(
             ) {
                 Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Paste & Check", maxLines = 1)
+                Text(strings.pasteAndCheckBtn, maxLines = 1)
             }
 
             Button(
@@ -822,7 +870,7 @@ private fun MessageGuardCard(
                 } else {
                     Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("सुरक्षित जवाब बनाएं", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(strings.generateSafeReplyBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -846,7 +894,7 @@ private fun MessageGuardCard(
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
                             Text(
-                                text = "${guardResult.verdict.label} (${guardResult.riskScore}/100) — सुरक्षित उत्तर:",
+                                text = "${guardResult.verdict.label} (${guardResult.riskScore}/100) — ${strings.safeReplyHeaderSuffix}",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = accent,
                                 fontWeight = FontWeight.Bold
@@ -866,7 +914,7 @@ private fun MessageGuardCard(
                                 ) {
                                     Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
                                     Spacer(modifier = Modifier.width(5.dp))
-                                    Text("Copy Reply")
+                                    Text(strings.copyReplyBtn)
                                 }
                                 Button(
                                     onClick = { onShareReply(guardResult.safeReplyHindi) },
@@ -875,7 +923,7 @@ private fun MessageGuardCard(
                                 ) {
                                     Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(15.dp))
                                     Spacer(modifier = Modifier.width(5.dp))
-                                    Text("Send")
+                                    Text(strings.sendReplyBtn)
                                 }
                             }
                         }

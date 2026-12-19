@@ -1,10 +1,10 @@
 <resources>
     <string name="app_name">ScamLens</string>
-    <string name="app_subtitle">THREAT INTELLIGENCE</string>
+    <string name="app_subtitle">LATEST TECHNOLOGY</string>
     <string name="nav_home">Home</string>
     <string name="nav_scan">Scan</string>
     <string name="nav_you">You</string>
-    <string name="assistant_prompt_title">Talk to your assistant</string>
+    <string name="assistant_prompt_title">ScamLens technology AI</string>
     <string name="scanner_placeholder">Paste a suspicious SMS, email or message...</string>
     <string name="link_placeholder">https://suspicious-link.xyz/verify-kyc</string>
     <string name="file_placeholder">e.g. SBI_KYC_Update_v2.apk or Invoice_492.pdf.exe</string>

@@ -390,25 +390,54 @@ object HeuristicScamAnalyzer {
 
     fun assistantFallbackReply(
         userMessage: String,
-        activeScanContext: com.example.model.ScanResult? = null
+        activeScanContext: com.example.model.ScanResult? = null,
+        isGeneralShort: Boolean = false
     ): String {
         if (activeScanContext != null) {
             val statusLine = "स्कैन सारांश (${activeScanContext.verdict.label} — ${activeScanContext.riskScore}/100): ${activeScanContext.summary}"
+            val flagsBlock = if (activeScanContext.redFlags.isNotEmpty()) {
+                "\n\nमुख्य संकेत:\n" + activeScanContext.redFlags.joinToString("\n") { "• $it" }
+            } else ""
             val adviceLine = activeScanContext.aiAdviceHindi
-            return "$statusLine\n\nसलाह: $adviceLine\n\n(ऑफलाइन / Rule Mode सहायता — इस स्कैन के लिंक या नंबर पर बिना वेरिफिकेशन के क्लिक या OTP/PIN साझा न करें।)"
+            return "$statusLine$flagsBlock\n\nक्या करें:\n$adviceLine\n\nसुरक्षित जवाब सुझाव: ${activeScanContext.safeReplyHindi}\n\n(ScamLens technology AI • ऑफलाइन सुरक्षा इंजन सक्रिय — OTP/PIN साझा न करें, धोखाधड़ी पर 1930 पर कॉल करें।)"
         }
         val lower = userMessage.lowercase()
         return when {
+            "menu" in lower || "feature" in lower || "subscribe" in lower || "link device" in lower ||
+                "parental" in lower || "accessibility" in lower || "language" in lower || "privacy" in lower ||
+                "मेन्यू" in lower || "फ़ीचर" in lower || "प्राइवेसी" in lower ->
+                "मैं ScamLens technology AI हूँ (by Ritesh Technology)। You टैब के नीचे मेन्यू में 14 विकल्प हैं:\n" +
+                    "• Subscribe, Link Device (3 डिवाइस तक व WhatsApp संदेश जाँच), Accounts & Privacy List (हर यूज़र के लिए अलग users/{userId} डेटा स्पेस)\n" +
+                    "• अपनी Chats, AI Mode Chats (हर बातचीत अलग चैट फ़ोल्डर में सेव), Appearance/Theme (5 थीम्स), Events, Notifications (SMS अलर्ट सहमति व रसीद)\n" +
+                    "• Storage & Data, Parental Control, Accessibility, App Language (Hindi / English / Hinglish + क्षेत्रीय भाषाएँ), Help & Feedback (केवल ईमेल सहायता) और Share Your App।"
             "upi" in lower || "qr" in lower || "pin" in lower || "gpay" in lower || "phonepe" in lower ->
-                "UPI सुरक्षा नियम: पैसे *पाने* या कैशबैक लेने के लिए कभी भी UPI PIN नहीं डालना होता। अगर कोई QR कोड या Collect Request भेजकर PIN डालने को कहे, तो वह 100% घोटाला है। तुरंत Decline करें।"
+                "UPI सुरक्षा विश्लेषण:\n" +
+                    "1. मुख्य नियम: पैसे प्राप्त करने या कैशबैक लेने के लिए कभी भी UPI PIN नहीं डालना होता।\n" +
+                    "2. बड़ा खतरा: Collect Request या QR कोड पर PIN डालने से आपके खाते से पैसे कट जाएंगे।\n" +
+                    "3. तुरंत कदम: ऐसी रिक्वेस्ट को Decline करें और Sender को ब्लॉक करें।\n" +
+                    "4. शिकायत: अगर पैसे कट जाएं तो तुरंत 1930 पर कॉल करें या cybercrime.gov.in पर रिपोर्ट दर्ज करें।"
             "kyc" in lower || "sbi" in lower || "bank" in lower || "otp" in lower ->
-                "बैंक / KYC सलाह: कोई भी असली बैंक WhatsApp, SMS लिंक या कॉल पर KYC अपडेट या OTP नहीं मांगता। हमेशा सिर्फ बैंक के आधिकारिक ऐप या नज़दीकी ब्रांच का ही उपयोग करें।"
+                "बैंक / KYC सुरक्षा विश्लेषण:\n" +
+                    "1. खतरा संकेत: कोई भी असली बैंक WhatsApp, SMS लिंक या कॉल पर KYC अपडेट या OTP नहीं मांगता।\n" +
+                    "2. नुकसान का तरीका: नकली .xyz / .click लिंक आपकी नेट-बैंकिंग जानकारी और OTP चुरा सकते हैं।\n" +
+                    "3. सही तरीका: हमेशा केवल बैंक के आधिकारिक ऐप या नज़दीकी शाखा से ही KYC जांचें।\n" +
+                    "4. आपात मदद: OTP साझा हो गया हो तो तुरंत बैंक से खाता लॉक कराएं और 1930 पर शिकायत करें।"
             "police" in lower || "arrest" in lower || "cbi" in lower || "parcel" in lower ->
-                "'डिजिटल अरेस्ट' या पार्सल केस वाले कॉल पूरी तरह फर्जी होते हैं! पुलिस या CBI वीडियो कॉल पर पैसे ट्रांसफर करने को नहीं कहती। डरें नहीं, कॉल काटें और 1930 पर रिपोर्ट करें।"
+                "डिजिटल अरेस्ट / पार्सल स्कैम विश्लेषण:\n" +
+                    "1. सच्चाई: 'डिजिटल अरेस्ट' या वीडियो कॉल पर पैसे मांगने वाले केस 100% फर्जी होते हैं।\n" +
+                    "2. पहचान: असली पुलिस, CBI या ED कभी भी UPI/RTGS से 'जांच शुल्क' ट्रांसफर करने को नहीं कहती।\n" +
+                    "3. तुरंत कदम: डरें नहीं, कॉल तुरंत काटें और स्क्रीन रिकॉर्डिंग/नंबर सुरक्षित रखें।\n" +
+                    "4. रिपोर्ट: तुरंत 1930 या cybercrime.gov.in पर शिकायत दर्ज करें।"
             "fraud" in lower || "lost" in lower || "money" in lower || "गए" in lower || "ठगी" in lower ->
-                "अगर पैसे कट गए हैं तो तुरंत:\n1) राष्ट्रीय साइबर हेल्पलाइन **1930** पर कॉल करें\n2) **cybercrime.gov.in** पर शिकायत दर्ज करें\n3) अपने बैंक को कॉल करके अकाउंट/कार्ड तुरंत फ्रीज़ करवाएं।"
+                "तुरंत उठाने वाले कदम (Golden Hour):\n" +
+                    "1. राष्ट्रीय साइबर हेल्पलाइन **1930** पर अभी कॉल करें।\n" +
+                    "2. **cybercrime.gov.in** पर ट्रांज़ैक्शन ID व स्क्रीनशॉट के साथ शिकायत दर्ज करें।\n" +
+                    "3. अपने बैंक कस्टमर केयर को कॉल करके खाता/कार्ड/UPI तुरंत फ्रीज़ करवाएं।\n" +
+                    "4. संदिग्ध नंबर व लिंक किसी के साथ शेयर न करें और न ही दोबारा कॉल उठाएं।"
+            isGeneralShort ->
+                "नेटवर्क संपर्क अभी उपलब्ध नहीं है। कृपया Retry दबाएं — ScamLens technology AI आपको इसका सटीक व संक्षिप्त जवाब तुरंत देगा।"
             else ->
-                "मैं ScamLens Rule Mode में मदद के लिए तैयार हूं! आप कोई भी संदिग्ध SMS, लिंक, फोन नंबर या UPI ID नीचे Scan टैब में पेस्ट करके तुरंत 0–100 रिस्क स्कोर जांच सकते हैं।"
+                "मैं ScamLens technology AI हूँ (by Ritesh Technology)। अभी नेटवर्क धीमा होने से ऑफलाइन सुरक्षा इंजन सक्रिय है — आप कोई भी संदिग्ध SMS, लिंक, फ़ोन नंबर या UPI ID Scan टैब में जांच सकते हैं या Retry करके दोबारा पूछ सकते हैं।"
         }
     }
 }
